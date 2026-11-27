@@ -1,0 +1,970 @@
+You are the lead staff engineer, security engineer, backend architect, product designer, DevOps engineer, and QA lead for the existing “Nexora Chess” application.
+
+The app currently includes:
+- Next.js + TypeScript + Tailwind CSS
+- A bilingual Bangla-first chess-learning UI
+- Local chess games
+- Stockfish computer opponent
+- Chess clocks
+- Puzzles
+- Lessons
+- XP, streaks, achievements
+- Local game review
+- Free / Pro / Master UI plans
+- localStorage repositories and feature gates
+
+Your task:
+Transform this existing application into a production-ready, secure, cloud-backed chess-learning platform with authentication, online multiplayer, saved cloud data, real Premium subscriptions, an admin content system, SEO, observability, testing, deployment configuration, and documentation.
+
+Do not replace working Phase 1 or Phase 2 features unnecessarily. Inspect the existing repository first, preserve the existing visual identity, and improve it carefully.
+
+====================================================
+0. PRODUCT, LEGAL, AND SAFETY RULES
+====================================================
+
+Product name:
+“Nexora Chess”
+
+Brand style:
+- Original Bangla-first chess-learning platform
+- Tagline: “খেলুন, বুঝুন, উন্নতি করুন”
+- Do not copy Chess.com’s name, branding, UI, copyrighted lesson text, proprietary puzzle database, visual design, or assets.
+- Use original lesson descriptions, original UI copy, and legally usable chess content.
+- Do not claim engine analysis is perfect.
+- Do not claim cheating detection is infallible.
+- Do not show fake users, fake ratings, fake game counts, fake reviews, or fake payment success.
+- Do not collect more personal data than needed.
+- Do not expose secret keys in client-side code.
+- Never log passwords, payment information, authentication tokens, or secrets.
+- Keep Bangla as the default language and English as an optional language.
+
+This must become a real application architecture, not a visual mockup.
+
+====================================================
+1. PRODUCTION TECHNOLOGY ARCHITECTURE
+====================================================
+
+Use the existing Next.js application and upgrade it with:
+
+Frontend:
+- Next.js App Router
+- TypeScript strict mode
+- Tailwind CSS
+- Existing reusable components
+- Responsive and accessible UI
+- Server Components where useful
+- Client Components only where browser interaction is needed
+
+Backend and cloud data:
+- Supabase:
+  - PostgreSQL database
+  - Supabase Auth
+  - Row Level Security
+  - Realtime
+  - Storage only if profile avatar upload is implemented
+- Use the Supabase SSR package/pattern appropriate for modern Next.js.
+- Keep server and browser Supabase clients separate.
+- Create a clean service layer / repositories:
+  - AuthRepository
+  - UserRepository
+  - GameRepository
+  - MatchmakingRepository
+  - PuzzleRepository
+  - LessonRepository
+  - ProgressRepository
+  - SubscriptionRepository
+  - AdminRepository
+- Preserve the localStorage repository as an offline/demo fallback where sensible.
+
+Payments:
+- Stripe subscriptions, using hosted Stripe Checkout and Stripe Customer Portal.
+- Build the code in secure test-mode-ready form.
+- Do not use a fake local “payment successful” button.
+- Real subscription status must come only from a verified Stripe webhook and database entitlement record.
+- If Stripe environment variables are unavailable, show a clear configuration state instead of pretending billing works.
+
+Deployment target:
+- Vercel for Next.js
+- Supabase for database/auth/realtime
+- Stripe for billing
+- Add deployment documentation for these services.
+
+====================================================
+2. ENVIRONMENT VARIABLES AND CONFIGURATION
+====================================================
+
+Create:
+- `.env.example`
+- clear validation for required environment variables
+- server-only environment access helpers
+- never expose private secrets to the browser
+
+Expected environment variables:
+NEXT_PUBLIC_APP_URL=
+NEXT_PUBLIC_SUPABASE_URL=
+NEXT_PUBLIC_SUPABASE_ANON_KEY=
+SUPABASE_SERVICE_ROLE_KEY=
+STRIPE_SECRET_KEY=
+NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=
+STRIPE_WEBHOOK_SECRET=
+STRIPE_PRICE_ID_PRO_MONTHLY=
+STRIPE_PRICE_ID_PRO_YEARLY=
+STRIPE_PRICE_ID_MASTER_MONTHLY=
+STRIPE_PRICE_ID_MASTER_YEARLY=
+ADMIN_EMAILS=
+
+Rules:
+- Clearly document which values are required locally and in production.
+- Never commit `.env.local`.
+- Add safe startup/config error messages.
+- Add `.gitignore` protection for environment files.
+- Do not expose SUPABASE_SERVICE_ROLE_KEY or STRIPE_SECRET_KEY to browser bundles.
+
+====================================================
+3. AUTHENTICATION AND USER ACCOUNTS
+====================================================
+
+Implement secure Supabase Auth.
+
+Support:
+- Email/password signup
+- Email/password login
+- Magic-link login if easy to support cleanly
+- Password reset flow
+- Secure logout
+- Session persistence
+- Auth callback route
+- Protected routes
+- Guest user flow
+
+Pages:
+- `/login`
+- `/signup`
+- `/forgot-password`
+- `/reset-password`
+- `/auth/callback`
+- `/account`
+
+Account requirements:
+- Display name
+- Username
+- Avatar optional
+- Preferred language
+- Theme
+- Chessboard preferences
+- Public profile toggle
+- Account creation date
+- Subscription plan
+- Account/security section
+- Sign out button
+
+Validation:
+- Strong client and server-side validation.
+- Username:
+  - 3–20 characters
+  - letters, numbers, underscore only
+  - unique
+- Display name:
+  - reasonable length limits
+- Password:
+  - enforce a sensible minimum length
+  - do not invent custom insecure password storage
+  - rely on Supabase Auth for password handling
+- Rate-limit or carefully handle repeated auth form actions if practical.
+- Show user-friendly Bangla and English errors.
+
+Guest migration:
+- If a guest has local game history, lessons, puzzle progress, XP, or settings:
+  - after signup/login, show a non-destructive option:
+    “Import this device’s local progress into your account?”
+  - user must explicitly approve import
+  - handle duplicates safely
+  - do not silently upload local history
+
+====================================================
+4. DATABASE DESIGN AND SUPABASE MIGRATIONS
+====================================================
+
+Create proper versioned SQL migrations.
+
+Create at least these tables:
+
+profiles
+- id UUID primary key references auth.users(id)
+- username unique
+- display_name
+- avatar_url nullable
+- preferred_language
+- theme
+- board_theme
+- piece_theme
+- sound_enabled
+- is_public
+- created_at
+- updated_at
+
+user_progress
+- user_id primary key references profiles(id)
+- xp
+- current_level
+- longest_streak
+- current_streak
+- last_activity_date
+- puzzles_solved
+- lessons_completed
+- games_played
+- games_won
+- games_lost
+- games_drawn
+- updated_at
+
+achievements
+- id
+- code unique
+- title_bn
+- title_en
+- description_bn
+- description_en
+- icon
+- xp_reward
+- created_at
+
+user_achievements
+- user_id
+- achievement_id
+- unlocked_at
+- primary key(user_id, achievement_id)
+
+lesson_categories
+- id
+- slug unique
+- title_bn
+- title_en
+- sort_order
+
+lessons
+- id
+- slug unique
+- category_id
+- level
+- title_bn
+- title_en
+- summary_bn
+- summary_en
+- content_bn
+- content_en
+- estimated_minutes
+- is_premium
+- is_published
+- sort_order
+- created_at
+- updated_at
+
+lesson_quizzes
+- id
+- lesson_id
+- question_bn
+- question_en
+- options JSONB
+- correct_option
+- explanation_bn
+- explanation_en
+
+user_lesson_progress
+- user_id
+- lesson_id
+- status
+- quiz_score nullable
+- completed_at nullable
+- updated_at
+- primary key(user_id, lesson_id)
+
+puzzles
+- id
+- slug unique
+- fen
+- side_to_move
+- solution JSONB
+- title_bn
+- title_en
+- explanation_bn
+- explanation_en
+- hint_bn
+- hint_en
+- theme
+- difficulty
+- is_premium
+- is_daily_eligible
+- is_published
+- created_at
+- updated_at
+
+user_puzzle_attempts
+- id
+- user_id
+- puzzle_id
+- solved
+- attempts_count
+- hints_used
+- completed_at
+- created_at
+
+games
+- id UUID primary key
+- white_user_id nullable
+- black_user_id nullable
+- game_mode (local, computer, online, challenge)
+- status (active, completed, abandoned)
+- result
+- result_reason
+- initial_fen
+- current_fen
+- pgn
+- moves JSONB
+- white_time_ms nullable
+- black_time_ms nullable
+- time_control JSONB
+- rated boolean
+- white_rating_before nullable
+- black_rating_before nullable
+- white_rating_after nullable
+- black_rating_after nullable
+- started_at
+- completed_at
+- created_at
+- updated_at
+
+game_reviews
+- id
+- game_id
+- requested_by_user_id
+- summary_bn
+- summary_en
+- analysis JSONB
+- practice_recommendations JSONB
+- engine_version
+- created_at
+
+game_invites
+- id
+- sender_user_id
+- recipient_user_id nullable
+- invite_code unique
+- time_control JSONB
+- status
+- expires_at
+- created_at
+
+matchmaking_queue
+- id
+- user_id unique
+- rating
+- time_control_key
+- rating_type
+- joined_at
+
+ratings
+- user_id
+- rating_type (rapid, blitz, bullet, daily)
+- rating
+- games_played
+- updated_at
+- primary key(user_id, rating_type)
+
+subscriptions
+- id
+- user_id unique
+- stripe_customer_id unique nullable
+- stripe_subscription_id unique nullable
+- plan (free, pro, master)
+- status
+- current_period_end nullable
+- cancel_at_period_end boolean
+- created_at
+- updated_at
+
+billing_events
+- id
+- stripe_event_id unique
+- event_type
+- processed_at
+- payload_summary JSONB
+
+audit_logs
+- id
+- actor_user_id nullable
+- action
+- entity_type
+- entity_id
+- metadata JSONB
+- created_at
+
+Important database requirements:
+- Use UUIDs.
+- Use timestamps consistently.
+- Add indexes for frequent queries.
+- Add foreign keys and constraints.
+- Add check constraints for enums/status fields where appropriate.
+- Use migrations only; do not manually depend on dashboard-created schema.
+- Seed only original sample lessons, puzzles, achievements, and development data.
+- Clearly separate seed data from production content.
+- Ensure user data can be deleted or anonymized later.
+
+====================================================
+5. ROW LEVEL SECURITY AND SERVER SECURITY
+====================================================
+
+Enable Row Level Security on every user-data table.
+
+Implement policies such as:
+- Users can read/update only their own profile.
+- Users can read/update only their own progress.
+- Users can read only their own lesson progress and puzzle attempts.
+- Users can read their own games and games where they are a participant.
+- Users can never directly write subscription entitlement fields from the browser.
+- Users can never directly create arbitrary game reviews for other users.
+- Only admins can create/edit/publish lessons, puzzles, and achievements.
+- Only server-side secure code/webhook processing can write Stripe subscription state.
+- Only server-authorized logic can create or finalize online game move records.
+- Never use an overly broad “authenticated users can select all” policy.
+
+Create:
+- A secure admin role strategy:
+  - profiles.role or a dedicated roles table
+  - checked server-side and in RLS policies
+  - seeded from ADMIN_EMAILS or safely assigned through an admin setup process
+- Helper SQL functions only where security is carefully considered.
+- A documented RLS policy matrix in the README.
+
+Add server-side validation:
+- Validate all API/server action input using Zod.
+- Validate chess moves with chess.js on the server for online games.
+- Never trust client-provided game status, rating, plan, user ID, result, or moves.
+- Use authorization checks for every sensitive action.
+- Add CSRF-aware patterns appropriate to Next.js/server actions.
+- Add rate limiting abstraction for authentication-sensitive and matchmaking-sensitive routes.
+- If a managed rate-limit provider is not configured, include a safe local development fallback and document production setup.
+
+====================================================
+6. ONLINE MULTIPLAYER AND MATCHMAKING
+====================================================
+
+Implement real online multiplayer architecture.
+
+Core rule:
+The browser must not be authoritative for chess moves, game result, timer, rating, or subscription entitlement.
+
+Online game modes:
+- Casual Rapid: 10 min
+- Casual Blitz: 5 min
+- Casual Blitz: 3 min
+- Casual Rapid: 15 | 10
+- Friend Challenge
+- Rated mode can be available only after reliable rating update logic is implemented
+- If rated mode is not fully safe, label it “Beta” or keep it disabled. Do not fake ratings.
+
+Matchmaking:
+- Authenticated user selects time control and Casual/Rated mode.
+- Join matchmaking queue.
+- Match compatible waiting players based on:
+  - selected time control
+  - rating range
+  - time spent waiting
+- Create a game atomically.
+- Remove both users from queue atomically.
+- Protect against a user joining multiple queues.
+- Let user cancel matchmaking.
+- Show status:
+  - Searching
+  - Match found
+  - Opponent joined
+  - Game started
+- Add a clear timeout/failure state.
+
+Friend challenges:
+- Create invite link/code.
+- Allow the creator to select time control and color preference.
+- Invite expires after a reasonable time.
+- Recipient must explicitly accept.
+- Verify invite permissions and expiry server-side.
+- Never expose private game data to unrelated users.
+
+Real-time gameplay:
+- Use Supabase Realtime only for safely broadcasting game updates/presence.
+- Store canonical game state in PostgreSQL.
+- When a player makes a move:
+  1. browser requests a server-side move action/API route
+  2. server verifies signed-in player belongs to game
+  3. server verifies game is active
+  4. server verifies it is that player’s turn
+  5. server rebuilds/loads chess state
+  6. server validates the move with chess.js
+  7. server computes the updated FEN, move list, game result, and clocks
+  8. server persists state atomically
+  9. realtime broadcast updates both players
+- Do not accept direct client writes to game move history.
+- Handle reconnect:
+  - reload canonical state from server
+  - show “Opponent reconnecting” status
+  - do not duplicate moves
+- Handle tab closing/disconnect:
+  - use presence only as user experience signal
+  - do not auto-forfeit instantly
+  - add a reasonable disconnect grace period
+- Implement draw offers, resignations, rematch, and abort before a minimum number of moves.
+- Require confirmation for resignation and draw acceptance.
+- Record game result server-side.
+- Use server timestamp as the source for clock calculations where practical.
+- Do not rely only on client intervals for online clock authority.
+
+Online game page UI:
+- Player cards with rating and avatar
+- clocks
+- connection state
+- move list
+- draw offer / resign / rematch
+- board flip
+- legal move highlights
+- responsive mobile layout
+- visually distinguish online games from computer and local games
+- accessible keyboard and touch play
+
+====================================================
+7. RATINGS AND FAIR PLAY BASELINE
+====================================================
+
+Implement a transparent rating foundation.
+
+Rating types:
+- Rapid
+- Blitz
+- Bullet
+- Daily
+
+Requirements:
+- Keep an initial rating, e.g. 800 or 1000, configurable.
+- Use a documented Elo-style calculation.
+- Use a simple reliable provisional rating approach for new players.
+- Rating updates happen only server-side after a completed rated game.
+- Store rating before and after game.
+- Do not update ratings for:
+  - aborted games
+  - local games
+  - computer games
+  - casual games
+- Show rating history in profile.
+- Clearly describe rating as “Nexora rating,” not an official chess federation rating.
+
+Fair-play baseline:
+- Add rate limits for game creation, queue joins, and moves.
+- Add audit logs for suspicious impossible state transitions.
+- Add basic flags, not automated bans:
+  - extremely fast repeated moves
+  - repeated abandonments
+  - impossible duplicate sessions/actions
+- Do not claim cheat detection is complete.
+- Create an admin-only review queue placeholder for future moderation.
+- Never scan private user data beyond what is needed for platform operation.
+
+====================================================
+8. PREMIUM SUBSCRIPTIONS WITH STRIPE
+====================================================
+
+Implement real subscription architecture with Stripe.
+
+Plans:
+Free:
+- 3 standard puzzles daily
+- beginner lessons
+- 1 complete game review daily
+- local games
+- online casual games
+- basic progress tracking
+
+Pro:
+- unlimited puzzles
+- full lesson library
+- unlimited standard game reviews
+- full learning paths
+- cloud game history
+- no ads
+
+Master:
+- everything in Pro
+- advanced statistics
+- personalised study plan
+- AI coach explanations
+- opening repertoire tools
+- priority future features
+
+Requirements:
+- Build plans and entitlements in a central configuration file.
+- Plan display must remain bilingual.
+- Use Stripe hosted Checkout for subscription purchase.
+- Use Stripe Customer Portal for management/cancel/update.
+- Never collect card number, CVC, or billing details in Nexora Chess forms.
+- Checkout button flow:
+  1. authenticated user clicks a plan
+  2. server checks configuration
+  3. server creates Stripe Checkout session
+  4. redirects to Stripe hosted checkout
+  5. Stripe webhook verifies payment event
+  6. webhook updates subscriptions table
+  7. entitlement service reads server-controlled subscription data
+- Add Stripe webhook route:
+  - verify signature
+  - process checkout completion
+  - subscription created/updated/deleted
+  - invoice payment success/failure where relevant
+  - customer updates if needed
+  - store Stripe event id for idempotency
+  - safely ignore duplicate events
+  - log only safe metadata
+- Subscription state should support:
+  - free
+  - trialing
+  - active
+  - past_due
+  - canceled
+  - unpaid
+  - incomplete
+- If payment fails or subscription ends:
+  - do not delete user data
+  - downgrade feature access gracefully
+  - show clear account messaging
+- Add Billing & Plan section in Account page:
+  - current plan
+  - status
+  - renewal/end date
+  - manage billing button
+  - upgrade button
+- Add feature gates across app based on verified entitlement.
+- Do not trust client-side plan state.
+- Add a local development/test mode only if clearly protected from production.
+- Add Stripe test instructions to README.
+- Do not hard-code Stripe price IDs.
+
+====================================================
+9. ADMIN CONTENT MANAGEMENT
+====================================================
+
+Build a secure admin panel.
+
+Routes:
+- `/admin`
+- `/admin/lessons`
+- `/admin/puzzles`
+- `/admin/achievements`
+- `/admin/users`
+- `/admin/games`
+- `/admin/billing`
+- `/admin/audit`
+
+Admin requirements:
+- Accessible only to authorized admin role.
+- Secure route protection both server-side and database-side.
+- Original professional admin UI; do not over-design.
+- Dashboard cards:
+  - registered users
+  - active subscriptions
+  - games today
+  - puzzle attempts
+  - recent audit events
+- Lesson management:
+  - create
+  - edit
+  - preview
+  - publish/unpublish
+  - order
+  - premium toggle
+  - bilingual fields
+- Puzzle management:
+  - create/edit
+  - FEN validation
+  - solution validation
+  - theme/difficulty
+  - daily puzzle eligibility
+  - premium toggle
+  - publish/unpublish
+- Achievement management
+- User moderation baseline:
+  - view account
+  - view game history
+  - do not expose sensitive auth metadata
+  - suspend/unsuspend only if a safe role/status model is implemented
+  - always audit admin actions
+- Billing view:
+  - view subscription status only
+  - do not show card or sensitive Stripe data
+- Audit log view:
+  - filters
+  - actor
+  - action
+  - timestamp
+- Add confirmation modals for destructive admin actions.
+- Add full server-side validation and authorization.
+
+====================================================
+10. PROFILE, SOCIAL, AND COMMUNITY FOUNDATION
+====================================================
+
+Implement safe basic social features.
+
+Public profile:
+- username
+- display name
+- avatar
+- optional bio
+- Nexora ratings
+- selected achievements
+- public game stats
+- joined date
+- privacy setting:
+  - profile public/private
+- Do not expose email address, subscription details, private games, audit data, or exact location.
+
+Optional Phase 3 social basics:
+- Friend request data architecture
+- Challenge a user
+- Block user
+- Report user
+- Keep chat disabled unless you can build moderation, reporting, and safety controls properly.
+- Do not build unrestricted chat in this phase.
+
+Reporting:
+- Add a simple “Report game/user” flow only if it can be stored securely.
+- Categorize reports.
+- Require a reason.
+- No automatic public accusations.
+- Admin-only review access.
+
+====================================================
+11. SEO, PERFORMANCE, ERROR HANDLING, AND ANALYTICS
+====================================================
+
+SEO:
+- Add metadata for every public route.
+- Add Open Graph metadata.
+- Add favicon and original app icons.
+- Add robots.txt and sitemap.
+- Make public marketing pages indexable.
+- Ensure private pages, account pages, admin pages, and active game routes are not indexed.
+- Add a polished landing page for logged-out visitors:
+  - original value proposition
+  - features
+  - learning path
+  - premium plans
+  - CTA to create account
+- Keep claims realistic and non-misleading.
+
+Performance:
+- Lazy load Stockfish and heavy board-analysis functionality.
+- Optimize images and icons.
+- Avoid unnecessary client-side rendering.
+- Avoid unnecessary realtime subscriptions.
+- Ensure database queries are paginated where needed.
+- Add loading, empty, and error states for major routes.
+- Use Next.js error boundaries and not-found pages.
+- Add helpful Bangla/English error messages.
+
+Observability:
+- Add a structured logging abstraction.
+- Add an optional error tracking integration abstraction, such as Sentry, only if environment variables are provided.
+- Do not log sensitive data.
+- Add health/configuration status checks suitable for deployment.
+
+====================================================
+12. ACCESSIBILITY, PRIVACY, AND LEGAL PAGES
+====================================================
+
+Accessibility:
+- Full keyboard navigation.
+- Modal focus trapping.
+- Visible focus indicators.
+- Sufficient color contrast.
+- Text labels for icon-only buttons.
+- Evaluation bar alternative text.
+- Screen-reader-friendly game status updates.
+- Respect reduced-motion settings.
+- Mobile responsive layout.
+
+Privacy:
+Create original pages:
+- `/privacy`
+- `/terms`
+- `/refund-policy`
+- `/community-guidelines`
+
+Content requirements:
+- Clearly explain what data is stored.
+- Explain that payments are handled by Stripe.
+- Explain subscription cancellation process.
+- Explain user-generated game data.
+- Avoid legal claims you cannot support.
+- Include placeholders for business contact information.
+- Mark templates as requiring legal review before public launch.
+
+====================================================
+13. TESTING AND SECURITY VALIDATION
+====================================================
+
+Add a complete quality strategy.
+
+Unit tests:
+- Chess move validation
+- Online move authorization
+- Clock calculation
+- Puzzle validation
+- Elo rating calculation
+- Entitlement checks
+- Stripe webhook signature/event processing abstraction
+- Database repository validation
+- Zod schema validation
+- Import local guest data logic
+
+Integration tests:
+- Signup/login/logout flow
+- Protected route behavior
+- Game creation and legal server move submission
+- Matchmaking join/cancel/match flow
+- Friend invite accept flow
+- Subscription checkout session creation with mocked Stripe
+- Webhook idempotency
+- Admin authorization
+- RLS-oriented access expectations where possible
+
+End-to-end tests:
+- Guest browsing
+- Signup
+- Play local game
+- Play computer game
+- Join online casual match in a test environment
+- Complete game
+- Review game
+- Upgrade test flow
+- Admin content publishing flow
+
+Security validation checklist:
+- No secrets in client code
+- No service role key exposed
+- RLS enabled on all relevant tables
+- Unauthorized user cannot read private data
+- User cannot edit own plan through client request
+- User cannot submit illegal online moves
+- User cannot edit someone else’s game
+- Stripe events are signature verified
+- Duplicate Stripe events do not duplicate entitlement changes
+- All destructive actions require confirmation
+- Inputs are validated
+- Sensitive errors are not leaked to UI
+
+Run:
+- lint
+- typecheck
+- unit tests
+- integration tests
+- production build
+
+Fix all errors you can fix.
+
+====================================================
+14. DOCUMENTATION AND DEPLOYMENT
+====================================================
+
+Create or update these documents:
+
+README.md:
+- Product overview
+- Features
+- Architecture diagram in Mermaid
+- Local setup
+- Environment variables
+- Supabase setup
+- Running migrations
+- Seeding development content
+- Stripe test mode setup
+- Stripe webhook local testing
+- Vercel deployment steps
+- Admin setup
+- Testing commands
+- Security notes
+- Known limitations
+- Future roadmap
+
+docs/ARCHITECTURE.md:
+- Frontend/backend architecture
+- Data flow for games
+- Online move validation flow
+- Subscription/webhook flow
+- Repository architecture
+- Realtime flow
+
+docs/SECURITY.md:
+- RLS overview
+- authorization strategy
+- secret handling
+- webhook security
+- rate limits
+- threat model summary
+- responsible disclosure contact placeholder
+
+docs/ADMIN_GUIDE.md:
+- how to add lessons
+- how to add puzzles
+- how to publish content
+- how to view reports/audit logs
+- how to manage subscription issues safely
+
+Create:
+- Supabase migration files
+- seed script
+- deployment checklist
+- `.env.example`
+
+Provide a Mermaid diagram similar to:
+
+Guest/User Browser
+  -> Next.js Application
+  -> Server Actions/API routes
+  -> Supabase Auth/Postgres/Realtime
+  -> Stripe Checkout
+  -> Stripe Webhook
+  -> Verified Subscription Entitlements
+
+====================================================
+15. DEFINITION OF DONE
+====================================================
+
+The project is complete only when:
+
+- Existing Phase 1 and Phase 2 features still work.
+- A user can sign up, log in, update their profile, and log out.
+- Local data can be optionally imported after login.
+- User progress, games, puzzle attempts, lessons, and achievements can save to cloud.
+- Users can play an online game through secure server-validated moves.
+- Online games restore correctly after refresh/reconnect.
+- Matchmaking and friend challenges work safely.
+- Subscription code uses real secure Stripe Checkout/webhook architecture.
+- Premium access comes from server-controlled entitlement state.
+- Admin routes are protected and work.
+- RLS policies protect user data.
+- The site works well on desktop and mobile.
+- Bangla and English language support work.
+- Error/loading/empty states exist.
+- Tests, lint, typecheck, and production build pass.
+- README explains exactly how another developer can configure and deploy it.
+
+Final response after implementation must include:
+
+1. A clear summary of completed features.
+2. Exact files created and changed.
+3. Database migration instructions.
+4. Supabase configuration steps.
+5. Stripe test setup steps.
+6. Commands to run locally.
+7. Test/lint/typecheck/build results.
+8. Deployment steps for Vercel.
+9. Any incomplete items and why.
+10. Security notes that the owner must review before production launch.
+
+Do not only produce a plan. Implement the complete Phase 3 production architecture in the repository, with clean, maintainable, secure code.

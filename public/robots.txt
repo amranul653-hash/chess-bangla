@@ -1,0 +1,15 @@
+User-agent: *
+Allow: /
+Allow: /play
+Allow: /learn
+Allow: /puzzles
+Allow: /premium
+Allow: /about
+Allow: /privacy
+Allow: /terms
+Allow: /refund-policy
+Allow: /community-guidelines
+Disallow: /admin
+Disallow: /account
+Disallow: /api/
+Sitemap: /sitemap.xml

@@ -1,0 +1,794 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Chess, type PieceSymbol, type Square } from 'chess.js';
+import { AnimatePresence, motion } from 'motion/react';
+import type { BoardTheme, PieceTheme, PlayerColor } from '../../types/chess';
+import { unlockChessAudio } from '../../lib/audio/chessSounds';
+import { pointToSquare } from '../../lib/chess/boardGeometry';
+import { getBoardStatus, getLegalMovesForSquare, type LegalTarget } from '../../lib/chess/rules';
+import { ChessPieceSvg } from './ChessPieceSvg';
+
+const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'] as const;
+const RANKS = ['8', '7', '6', '5', '4', '3', '2', '1'] as const;
+
+const BOARD_PALETTES: Record<
+  BoardTheme,
+  {
+    light: string;
+    dark: string;
+    bezel: string;
+    slabGradient: string;
+    border: string;
+    textureClass: string;
+    frameCoordText: string;
+  }
+> = {
+  classic: {
+    light: '#E2C39B',
+    dark: '#6E4120',
+    bezel: 'cb-wood-frame-classic',
+    slabGradient:
+      'linear-gradient(180deg, #523018 0%, #371E0D 45%, #241206 82%, #170B03 100%)',
+    border: 'border-[#543218]/90',
+    textureClass: 'cb-board-texture-classic',
+    frameCoordText: 'text-[#281509]/90',
+  },
+  emerald: {
+    light: '#E8ECE3',
+    dark: '#226B52',
+    bezel: 'bg-gradient-to-br from-[#1A4336] via-[#112C24] to-[#0B1E18]',
+    slabGradient: 'linear-gradient(180deg, #133128 0%, #0B1F19 60%, #05110D 100%)',
+    border: 'border-emerald-900/70',
+    textureClass: 'cb-board-texture-emerald',
+    frameCoordText: 'text-emerald-100/75',
+  },
+  midnight: {
+    light: '#CBD5E1',
+    dark: '#2C3E57',
+    bezel: 'bg-gradient-to-br from-[#334155] via-[#1E293B] to-[#0F172A]',
+    slabGradient: 'linear-gradient(180deg, #1E293B 0%, #0F172A 60%, #060B16 100%)',
+    border: 'border-slate-700/80',
+    textureClass: 'cb-board-texture-midnight',
+    frameCoordText: 'text-slate-200/75',
+  },
+};
+
+interface PieceOnBoard {
+  id: string;
+  square: Square;
+  type: PieceSymbol;
+  color: PlayerColor;
+}
+
+interface CapturedGhost {
+  id: string;
+  square: Square;
+  type: PieceSymbol;
+  color: PlayerColor;
+}
+
+interface ArenaChessBoardProps {
+  fen: string;
+  orientation?: PlayerColor;
+  boardTheme?: BoardTheme;
+  pieceTheme?: PieceTheme;
+  showCoordinates?: boolean;
+  showLegalDots?: boolean;
+  perspective3d?: boolean;
+  lastMove?: { from: Square; to: Square } | null;
+  hintSquares?: { from: Square; to: Square } | null;
+  frontPanel?: {
+    leftText: string;
+    rightText: string;
+  };
+  interactive?: boolean;
+  allowedColor?: PlayerColor | 'both';
+  onMoveAttempt?: (from: Square, to: Square) => void;
+  ariaLabel?: string;
+}
+
+function squareToGrid(square: Square, orientation: PlayerColor): { col: number; row: number } {
+  const fileIdx = FILES.indexOf(square[0] as (typeof FILES)[number]);
+  const rankIdx = RANKS.indexOf(square[1] as (typeof RANKS)[number]);
+  if (orientation === 'w') {
+    return { col: fileIdx, row: rankIdx };
+  }
+  return { col: 7 - fileIdx, row: 7 - rankIdx };
+}
+
+function resolveSquareFromPointer(
+  clientX: number,
+  clientY: number,
+  boardEl: HTMLDivElement,
+  orientation: PlayerColor
+): Square | null {
+  if (typeof document !== 'undefined' && typeof document.elementsFromPoint === 'function') {
+    const hits = document.elementsFromPoint(clientX, clientY);
+    for (const el of hits) {
+      const btn = (el as HTMLElement).closest?.('[data-square]') as HTMLElement | null;
+      if (btn && boardEl.contains(btn)) {
+        const sq = btn.getAttribute('data-square') as Square | null;
+        if (sq) return sq;
+      }
+    }
+  }
+  const rect = boardEl.getBoundingClientRect();
+  return pointToSquare(
+    clientX - rect.left,
+    clientY - rect.top,
+    rect.width,
+    rect.height,
+    orientation
+  );
+}
+
+export const ArenaChessBoard: React.FC<ArenaChessBoardProps> = ({
+  fen,
+  orientation = 'w',
+  boardTheme = 'classic',
+  pieceTheme = 'standard',
+  showCoordinates = true,
+  showLegalDots = true,
+  perspective3d = true,
+  lastMove = null,
+  hintSquares = null,
+  frontPanel,
+  interactive = true,
+  allowedColor = 'both',
+  onMoveAttempt,
+  ariaLabel = 'Interactive Chessboard',
+}) => {
+  const boardRef = useRef<HTMLDivElement | null>(null);
+  const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
+  const [movingSquares, setMovingSquares] = useState<Set<Square>>(new Set());
+  const [capturedGhosts, setCapturedGhosts] = useState<CapturedGhost[]>([]);
+  const [dragState, setDragState] = useState<{
+    from: Square;
+    type: PieceSymbol;
+    color: PlayerColor;
+    relX: number;
+    relY: number;
+    boardSize: number;
+    hoveredSquare: Square | null;
+  } | null>(null);
+
+  const dragCandidateRef = useRef<{
+    from: Square;
+    type: PieceSymbol;
+    color: PlayerColor;
+    startX: number;
+    startY: number;
+    isDragging: boolean;
+    wasAlreadySelected: boolean;
+  } | null>(null);
+  const suppressClickSquareRef = useRef<Square | null>(null);
+  const dragDropSnapSquareRef = useRef<Square | null>(null);
+
+  const prevMapRef = useRef<Map<Square, PieceOnBoard>>(new Map());
+  const prevFenRef = useRef<string>('');
+  const idCounterRef = useRef<number>(1);
+
+  const status = useMemo(() => getBoardStatus(fen), [fen]);
+  const palette = BOARD_PALETTES[boardTheme] ?? BOARD_PALETTES.classic;
+
+  const legalTargets = useMemo<LegalTarget[]>(() => {
+    if (!interactive || !selectedSquare || status.isGameOver) return [];
+    return getLegalMovesForSquare(fen, selectedSquare);
+  }, [fen, interactive, selectedSquare, status.isGameOver]);
+
+  const legalMap = useMemo(() => {
+    const map = new Map<Square, LegalTarget>();
+    for (const t of legalTargets) map.set(t.square, t);
+    return map;
+  }, [legalTargets]);
+
+  useEffect(() => {
+    setSelectedSquare(null);
+    setDragState(null);
+    dragCandidateRef.current = null;
+  }, [fen, status.isGameOver]);
+
+  useEffect(() => {
+    const handleOutside = (e: MouseEvent | TouchEvent) => {
+      if (boardRef.current && !boardRef.current.contains(e.target as Node)) {
+        setSelectedSquare(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
+  }, []);
+
+  const pieces = useMemo<PieceOnBoard[]>(() => {
+    const chess = new Chess(fen);
+    const board = chess.board();
+    const currentBySquare = new Map<Square, { type: PieceSymbol; color: PlayerColor }>();
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const sq = board[r][c];
+        if (sq) currentBySquare.set(sq.square, { type: sq.type, color: sq.color });
+      }
+    }
+
+    const prevMap = prevMapRef.current;
+    const isInitial = prevMap.size === 0 || prevFenRef.current === '';
+    const nextMap = new Map<Square, PieceOnBoard>();
+
+    if (isInitial) {
+      for (const [sq, p] of currentBySquare.entries()) {
+        nextMap.set(sq, {
+          id: `p-${idCounterRef.current++}`,
+          square: sq,
+          type: p.type,
+          color: p.color,
+        });
+      }
+      prevMapRef.current = nextMap;
+      prevFenRef.current = fen;
+      return Array.from(nextMap.values());
+    }
+
+    const usedPrevIds = new Set<string>();
+
+    for (const [sq, p] of currentBySquare.entries()) {
+      const old = prevMap.get(sq);
+      if (old && old.color === p.color && old.type === p.type) {
+        nextMap.set(sq, old);
+        usedPrevIds.add(old.id);
+      }
+    }
+
+    const unmatchedPrev = Array.from(prevMap.values()).filter((p) => !usedPrevIds.has(p.id));
+    for (const [sq, p] of currentBySquare.entries()) {
+      if (nextMap.has(sq)) continue;
+
+      let matchIdx = unmatchedPrev.findIndex(
+        (old) => old.color === p.color && old.type === p.type
+      );
+      if (matchIdx === -1) {
+        matchIdx = unmatchedPrev.findIndex(
+          (old) => old.color === p.color && old.type === 'p'
+        );
+      }
+
+      if (matchIdx !== -1) {
+        const [matched] = unmatchedPrev.splice(matchIdx, 1);
+        nextMap.set(sq, {
+          id: matched.id,
+          square: sq,
+          type: p.type,
+          color: p.color,
+        });
+      } else {
+        nextMap.set(sq, {
+          id: `p-${idCounterRef.current++}`,
+          square: sq,
+          type: p.type,
+          color: p.color,
+        });
+      }
+    }
+
+    prevMapRef.current = nextMap;
+    prevFenRef.current = fen;
+    return Array.from(nextMap.values());
+  }, [fen]);
+
+  useEffect(() => {
+    if (!lastMove) return;
+    setMovingSquares(new Set([lastMove.to]));
+    const timer = window.setTimeout(() => {
+      setMovingSquares(new Set());
+      dragDropSnapSquareRef.current = null;
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [lastMove?.from, lastMove?.to, fen]);
+
+  const prevSnapshotRef = useRef<Map<Square, { type: PieceSymbol; color: PlayerColor }>>(new Map());
+  useEffect(() => {
+    const chess = new Chess(fen);
+    const current = new Map<Square, { type: PieceSymbol; color: PlayerColor }>();
+    for (const row of chess.board()) {
+      for (const sq of row) {
+        if (sq) current.set(sq.square, { type: sq.type, color: sq.color });
+      }
+    }
+
+    if (lastMove && prevSnapshotRef.current.size > 0) {
+      const targetBefore = prevSnapshotRef.current.get(lastMove.to);
+      const movedPieceNow = current.get(lastMove.to);
+      if (targetBefore && movedPieceNow && targetBefore.color !== movedPieceNow.color) {
+        const ghostId = `ghost-${Date.now()}-${Math.random()}`;
+        setCapturedGhosts((g) => [
+          ...g,
+          { id: ghostId, square: lastMove.to, type: targetBefore.type, color: targetBefore.color },
+        ]);
+        window.setTimeout(() => {
+          setCapturedGhosts((g) => g.filter((item) => item.id !== ghostId));
+        }, 240);
+      }
+    }
+    prevSnapshotRef.current = current;
+  }, [fen, lastMove]);
+
+  useEffect(() => {
+    const handlePointerMove = (e: PointerEvent) => {
+      const candidate = dragCandidateRef.current;
+      const boardEl = boardRef.current;
+      if (!candidate || !boardEl) return;
+
+      const dx = e.clientX - candidate.startX;
+      const dy = e.clientY - candidate.startY;
+      if (!candidate.isDragging && Math.hypot(dx, dy) < 4) {
+        return;
+      }
+      candidate.isDragging = true;
+
+      const rect = boardEl.getBoundingClientRect();
+      const layoutW = boardEl.offsetWidth || rect.width;
+      const layoutH = boardEl.offsetHeight || rect.height;
+      const relX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * layoutW;
+      const relY = ((e.clientY - rect.top) / Math.max(1, rect.height)) * layoutH;
+      const hovered = resolveSquareFromPointer(e.clientX, e.clientY, boardEl, orientation);
+
+      setDragState({
+        from: candidate.from,
+        type: candidate.type,
+        color: candidate.color,
+        relX,
+        relY,
+        boardSize: layoutW,
+        hoveredSquare: hovered,
+      });
+    };
+
+    const handlePointerUp = (e: PointerEvent) => {
+      const candidate = dragCandidateRef.current;
+      const boardEl = boardRef.current;
+      if (!candidate) return;
+      dragCandidateRef.current = null;
+
+      if (candidate.isDragging && boardEl) {
+        const targetSq = resolveSquareFromPointer(e.clientX, e.clientY, boardEl, orientation);
+        const currentLegals = getLegalMovesForSquare(fen, candidate.from);
+        const isLegalTarget =
+          targetSq !== null && currentLegals.some((item) => item.square === targetSq);
+
+        suppressClickSquareRef.current = candidate.from;
+        setDragState(null);
+
+        if (isLegalTarget && targetSq) {
+          dragDropSnapSquareRef.current = targetSq;
+          setSelectedSquare(null);
+          onMoveAttempt?.(candidate.from, targetSq);
+        } else if (targetSq !== candidate.from) {
+          setSelectedSquare(null);
+        }
+        return;
+      }
+
+      setDragState(null);
+      if (!candidate.wasAlreadySelected) {
+        suppressClickSquareRef.current = candidate.from;
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
+    };
+  }, [fen, orientation, onMoveAttempt]);
+
+  const handleSquarePointerDown = (e: React.PointerEvent, square: Square) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    unlockChessAudio();
+    if (!interactive || status.isGameOver) return;
+
+    if (selectedSquare && legalMap.has(square)) {
+      return;
+    }
+
+    const chess = new Chess(fen);
+    const piece = chess.get(square);
+    if (
+      piece &&
+      piece.color === status.turn &&
+      (allowedColor === 'both' || piece.color === allowedColor)
+    ) {
+      const wasAlreadySelected = selectedSquare === square;
+      dragCandidateRef.current = {
+        from: square,
+        type: piece.type,
+        color: piece.color,
+        startX: e.clientX,
+        startY: e.clientY,
+        isDragging: false,
+        wasAlreadySelected,
+      };
+      setSelectedSquare(square);
+    }
+  };
+
+  const handleSquareClick = (square: Square) => {
+    unlockChessAudio();
+    if (!interactive || status.isGameOver) return;
+
+    if (suppressClickSquareRef.current === square) {
+      suppressClickSquareRef.current = null;
+      return;
+    }
+    suppressClickSquareRef.current = null;
+
+    if (selectedSquare && legalMap.has(square)) {
+      const from = selectedSquare;
+      dragDropSnapSquareRef.current = null;
+      setSelectedSquare(null);
+      onMoveAttempt?.(from, square);
+      return;
+    }
+
+    if (selectedSquare === square) {
+      setSelectedSquare(null);
+      return;
+    }
+
+    const chess = new Chess(fen);
+    const piece = chess.get(square);
+    if (
+      piece &&
+      piece.color === status.turn &&
+      (allowedColor === 'both' || piece.color === allowedColor)
+    ) {
+      setSelectedSquare(square);
+    } else {
+      setSelectedSquare(null);
+    }
+  };
+
+  const orderedRanks = orientation === 'w' ? RANKS : [...RANKS].reverse();
+  const orderedFiles = orientation === 'w' ? FILES : [...FILES].reverse();
+
+  return (
+    <div className={`w-full max-w-[490px] ${perspective3d ? 'cb-board-3d-stage' : ''}`}>
+      <div className={perspective3d ? 'cb-board-3d-plane' : ''}>
+        {/* Outer Natural Wood Frame with Sharp Physical Corners */}
+        <div
+          className={`relative border ${palette.border} ${palette.bezel} ${
+            perspective3d
+              ? 'rounded-t-[3px] shadow-[inset_0_1px_0_rgba(255,244,224,0.35),0_-4px_18px_rgba(0,0,0,0.45)]'
+              : 'rounded-lg shadow-[0_18px_40px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.16)]'
+          } ${showCoordinates ? 'pt-2 sm:pt-2.5 px-0.5 pb-0' : 'p-2 sm:p-2.5'}`}
+        >
+          <div className="flex items-stretch">
+            {/* Left Frame Ranks (8-1) */}
+            {showCoordinates && (
+              <div
+                aria-hidden="true"
+                data-testid="board-coords-ranks"
+                className="w-3.5 sm:w-4.5 grid grid-rows-8 shrink-0 select-none"
+              >
+                {orderedRanks.map((rank) => (
+                  <span
+                    key={rank}
+                    className={`flex items-center justify-center text-[8px] sm:text-[9px] font-bold leading-none ${palette.frameCoordText}`}
+                  >
+                    {rank}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Inner Pinstriped 8x8 Playable Board */}
+            <div
+              ref={boardRef}
+              data-testid="arena-chessboard"
+              data-board-theme={boardTheme}
+              data-perspective-3d={perspective3d ? 'true' : 'false'}
+              role="grid"
+              aria-label={ariaLabel}
+              className={`relative flex-1 aspect-square select-none overflow-hidden ring-1 ring-[#1a0d05] shadow-[inset_0_1px_4px_rgba(0,0,0,0.55)] ${
+                interactive ? 'touch-none' : ''
+              }`}
+            >
+              {/* 8x8 Square Grid */}
+              <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
+                {orderedRanks.map((rank) =>
+                  orderedFiles.map((file) => {
+                    const square = `${file}${rank}` as Square;
+                    const fileNum = FILES.indexOf(file);
+                    const rankNum = RANKS.indexOf(rank);
+                    const isLight = (fileNum + rankNum) % 2 === 0;
+                    const isSelected = selectedSquare === square;
+                    const isLastFrom = lastMove?.from === square;
+                    const isLastTo = lastMove?.to === square;
+                    const isHint =
+                      hintSquares?.from === square || hintSquares?.to === square;
+                    const isCheckedKing = status.checkedKingSquare === square;
+                    const legal = legalMap.get(square);
+
+                    const isDragTarget = Boolean(
+                      dragState && legal && dragState.hoveredSquare === square
+                    );
+
+                    const bg = isLight ? palette.light : palette.dark;
+
+                    return (
+                      <button
+                        key={square}
+                        type="button"
+                        data-square={square}
+                        aria-label={`Square ${square}${
+                          legal ? (legal.isCapture ? ' capturable' : ' legal move') : ''
+                        }`}
+                        onPointerDown={(e) => handleSquarePointerDown(e, square)}
+                        onClick={() => handleSquareClick(square)}
+                        style={{ backgroundColor: bg }}
+                        className={`relative w-full h-full flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-300 transition-colors duration-150 ${
+                          isCheckedKing ? 'cb-check-square' : ''
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={`absolute inset-0 pointer-events-none ${
+                            isLight
+                              ? 'shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                              : 'shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                          }`}
+                        />
+
+                        {(isLastFrom || isLastTo) && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-0 bg-amber-400/32 pointer-events-none"
+                          />
+                        )}
+
+                        {isHint && (
+                          <span
+                            aria-hidden="true"
+                            data-testid={`hint-square-${square}`}
+                            className="absolute inset-0 bg-sky-400/28 ring-2 ring-inset ring-sky-300/90 pointer-events-none z-10"
+                          />
+                        )}
+
+                        {isDragTarget && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-0 bg-emerald-400/30 ring-2 ring-inset ring-emerald-300 pointer-events-none z-10"
+                          />
+                        )}
+
+                        {isSelected && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-0 bg-amber-300/34 ring-2 ring-inset ring-amber-200/95 shadow-[inset_0_0_14px_rgba(251,191,36,0.45)] pointer-events-none"
+                          />
+                        )}
+
+                        {showLegalDots && legal && !legal.isCapture && (
+                          <span
+                            aria-hidden="true"
+                            data-testid={`legal-dot-${square}`}
+                            className={`relative z-20 w-[28%] h-[28%] rounded-full cb-legal-dot pointer-events-none transition-transform duration-150 ${
+                              isDragTarget ? 'scale-125' : 'scale-100'
+                            }`}
+                          />
+                        )}
+
+                        {showLegalDots && legal && legal.isCapture && (
+                          <span
+                            aria-hidden="true"
+                            data-testid={`capture-ring-${square}`}
+                            className={`absolute inset-[6%] z-20 rounded-full border-[3.5px] border-rose-500/90 ring-2 ring-amber-300/70 cb-capture-ring pointer-events-none transition-transform duration-150 ${
+                              isDragTarget ? 'scale-105' : 'scale-100'
+                            }`}
+                          />
+                        )}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Wood / Lacquer / Steel Grain Overlay */}
+              <div
+                aria-hidden="true"
+                className={`absolute inset-0 pointer-events-none z-[5] ${palette.textureClass}`}
+              />
+
+              {/* Captured Piece Ghosts */}
+              <AnimatePresence>
+                {capturedGhosts.map((ghost) => {
+                  const { col, row } = squareToGrid(ghost.square, orientation);
+                  return (
+                    <motion.div
+                      key={ghost.id}
+                      initial={{ opacity: 0.9, scale: 1 }}
+                      animate={{ opacity: 0, scale: 0.45 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: 0.22, ease: 'easeOut' }}
+                      style={{
+                        left: `${col * 12.5}%`,
+                        top: `${row * 12.5}%`,
+                        width: '12.5%',
+                        height: '12.5%',
+                      }}
+                      className="absolute z-10 flex items-center justify-center pointer-events-none"
+                    >
+                      <ChessPieceSvg
+                        type={ghost.type}
+                        color={ghost.color}
+                        theme={pieceTheme}
+                        className={`w-[92%] h-[92%] ${perspective3d ? 'cb-piece-3d-upright' : ''}`}
+                      />
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+
+              {/* Animated 3D Pieces */}
+              <div className="absolute inset-0 pointer-events-none z-10">
+                {pieces.map((p) => {
+                  const { col, row } = squareToGrid(p.square, orientation);
+                  const isMoving = movingSquares.has(p.square);
+                  const isBeingDragged = dragState?.from === p.square;
+                  const isDragSnapped = dragDropSnapSquareRef.current === p.square;
+                  const isSelectedPiece = selectedSquare === p.square && !isBeingDragged;
+
+                  return (
+                    <motion.div
+                      key={p.id}
+                      animate={{
+                        left: `${col * 12.5}%`,
+                        top: `${row * 12.5}%`,
+                        opacity: isBeingDragged ? 0.2 : 1,
+                      }}
+                      transition={{
+                        duration: isDragSnapped ? 0.045 : 0.21,
+                        ease: [0.16, 1, 0.3, 1],
+                      }}
+                      style={{
+                        width: '12.5%',
+                        height: '12.5%',
+                      }}
+                      className={`absolute flex items-center justify-center ${
+                        isMoving || isSelectedPiece ? 'z-30' : 'z-10'
+                      }`}
+                    >
+                      <motion.div
+                        key={isMoving ? `bounce-${p.id}-${p.square}-${fen}` : `rest-${p.id}`}
+                        initial={false}
+                        animate={
+                          isMoving
+                            ? {
+                                scale: isDragSnapped
+                                  ? [1.14, 0.95, 1.02, 1]
+                                  : [1, 1.14, 0.95, 1.02, 1],
+                                y: isDragSnapped ? [-5, 1.5, 0] : [0, -9, 1.5, 0],
+                              }
+                            : isSelectedPiece
+                            ? { scale: 1.09, y: -5 }
+                            : { scale: 1, y: 0 }
+                        }
+                        transition={{
+                          duration: isMoving ? (isDragSnapped ? 0.22 : 0.28) : 0.16,
+                          ease: 'easeOut',
+                        }}
+                        className={`w-[92%] h-[92%] flex items-center justify-center ${
+                          perspective3d ? 'cb-piece-3d-upright' : ''
+                        } ${
+                          isMoving || isSelectedPiece
+                            ? 'drop-shadow-[0_12px_14px_rgba(0,0,0,0.56)]'
+                            : ''
+                        }`}
+                      >
+                        <ChessPieceSvg
+                          type={p.type}
+                          color={p.color}
+                          theme={pieceTheme}
+                          className="w-full h-full"
+                        />
+                      </motion.div>
+                    </motion.div>
+                  );
+                })}
+              </div>
+
+              {/* Floating Dragged Piece */}
+              {dragState && dragState.boardSize > 0 && (
+                <div
+                  data-testid="dragged-piece-overlay"
+                  aria-hidden="true"
+                  style={{
+                    width: dragState.boardSize / 8,
+                    height: dragState.boardSize / 8,
+                    transform: `translate3d(${dragState.relX - dragState.boardSize / 16}px, ${
+                      dragState.relY - dragState.boardSize / 16
+                    }px, 0) scale(1.18)`,
+                  }}
+                  className="absolute top-0 left-0 z-40 flex items-center justify-center pointer-events-none drop-shadow-[0_18px_24px_rgba(0,0,0,0.58)]"
+                >
+                  <ChessPieceSvg
+                    type={dragState.type}
+                    color={dragState.color}
+                    theme={pieceTheme}
+                    className={`w-[94%] h-[94%] ${perspective3d ? 'cb-piece-3d-upright' : ''}`}
+                  />
+                </div>
+              )}
+            </div>
+
+            {/* Right Frame Ranks (8-1) mirroring Left Rim */}
+            {showCoordinates && (
+              <div
+                aria-hidden="true"
+                className="w-3.5 sm:w-4.5 grid grid-rows-8 shrink-0 select-none"
+              >
+                {orderedRanks.map((rank) => (
+                  <span
+                    key={rank}
+                    className={`flex items-center justify-center text-[8px] sm:text-[9px] font-bold leading-none ${palette.frameCoordText}`}
+                  >
+                    {rank}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Frame Files (A-H) */}
+          {showCoordinates && (
+            <div className="flex items-center">
+              <div className="w-3.5 sm:w-4.5 shrink-0" />
+              <div
+                aria-hidden="true"
+                data-testid="board-coords-files"
+                className="flex-1 h-4 sm:h-4.5 grid grid-cols-8 select-none"
+              >
+                {orderedFiles.map((file) => (
+                  <span
+                    key={file}
+                    className={`flex items-center justify-center text-[8px] sm:text-[10px] font-bold tracking-wider uppercase leading-none ${palette.frameCoordText}`}
+                  >
+                    {file.toUpperCase()}
+                  </span>
+                ))}
+              </div>
+              <div className="w-3.5 sm:w-4.5 shrink-0" />
+            </div>
+          )}
+        </div>
+
+        {/* Extruded 3D Front Wood Slab Edge + Integrated Sub-Panel Text */}
+        {perspective3d && (
+          <div
+            data-testid="board-3d-thickness"
+            style={{ backgroundImage: palette.slabGradient }}
+            className="mx-auto w-full h-7 sm:h-8 rounded-b-[4px] border-x border-b border-black/85 shadow-[0_24px_40px_rgba(0,0,0,0.82)] relative overflow-hidden flex items-center justify-between px-4 sm:px-6"
+          >
+            <div className="absolute inset-x-0 top-0 h-[1.5px] bg-[#E8C597]/35" />
+            {frontPanel && (
+              <div
+                data-testid="board-bottom-subpanel"
+                className="w-full flex items-center justify-between gap-2 text-[10px] sm:text-xs font-medium tracking-wide text-[#C2BAB2]"
+              >
+                <span data-testid="board-level-label" className="uppercase truncate">
+                  {frontPanel.leftText}
+                </span>
+                <span data-testid="board-turn-label" className="italic tabular-nums shrink-0">
+                  {frontPanel.rightText}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

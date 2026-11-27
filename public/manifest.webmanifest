@@ -1,0 +1,66 @@
+{
+  "id": "/",
+  "name": "Chess বাংলা",
+  "short_name": "Chess বাংলা",
+  "description": "বাংলায় দাবা শিখুন, খেলুন, জিতুন — অফলাইন ও অনলাইন দাবা একাডেমি। Created by Amranul Hoque Rana.",
+  "start_url": "/?source=pwa",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "any",
+  "background_color": "#080E1A",
+  "theme_color": "#080E1A",
+  "lang": "bn",
+  "dir": "ltr",
+  "categories": ["games", "education", "sports"],
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "লোকাল ১ বনাম ১",
+      "short_name": "Local 1v1",
+      "description": "একই ডিভাইসে অফলাইন দাবা খেলুন",
+      "url": "/play?mode=local&autostart=1",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "ইন্টারনেট ছাড়া ১ বনাম ১",
+      "short_name": "Offline LAN",
+      "description": "একই Wi-Fi বা hotspot-এ QR কোডে খেলুন",
+      "url": "/play?mode=lan&autostart=1",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "আজকের পাজল",
+      "short_name": "Daily Puzzle",
+      "description": "দৈনিক কৌশলগত দাবা পাজল সমাধান করুন",
+      "url": "/puzzles?autostart=1",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

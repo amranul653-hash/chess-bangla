@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="cb-bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1324" />
+      <stop offset="100%" stop-color="#11223A" />
+    </linearGradient>
+    <linearGradient id="cb-emerald" x1="128" y1="96" x2="384" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+    <linearGradient id="cb-gold" x1="170" y1="120" x2="340" y2="250" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FBBF24" />
+      <stop offset="100%" stop-color="#D97706" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#cb-bg)" />
+  <path d="M256 68L404 128V248C404 344 338 416 256 448C174 416 108 344 108 248V128L256 68Z" stroke="url(#cb-emerald)" stroke-width="18" fill="#0F1C33" />
+  <path d="M188 184L214 134L256 164L298 134L324 184H188Z" fill="url(#cb-gold)" />
+  <rect x="184" y="196" width="144" height="18" rx="9" fill="url(#cb-gold)" />
+  <text x="256" y="332" text-anchor="middle" fill="#F8FAFC" font-family="Plus Jakarta Sans, system-ui, sans-serif" font-weight="800" font-size="112" letter-spacing="-4">CB</text>
+</svg>

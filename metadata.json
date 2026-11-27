@@ -1,0 +1,6 @@
+{
+  "name": "Chess বাংলা",
+  "description": "বাংলায় দাবা শিখুন, খেলুন, জিতুন — An original Bangla-first chess learning and play platform created by Amranul Hoque Rana.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
