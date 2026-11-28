@@ -55,62 +55,121 @@
 
 .cb-board-texture-classic {
   background-image:
+    radial-gradient(
+      ellipse at 24% 20%,
+      rgba(255, 246, 224, 0.18) 0%,
+      rgba(255, 236, 200, 0.05) 46%,
+      rgba(10, 4, 1, 0.24) 100%
+    );
+}
+
+.cb-square-maple-classic {
+  background-color: #edd8b6;
+  background-image:
     repeating-linear-gradient(
       90deg,
-      rgba(56, 28, 10, 0.085) 0px,
-      rgba(56, 28, 10, 0.085) 1px,
+      rgba(168, 114, 58, 0.07) 0px,
+      rgba(168, 114, 58, 0.07) 1px,
       transparent 1px,
       transparent 4px
     ),
     repeating-linear-gradient(
-      87deg,
-      rgba(255, 232, 198, 0.055) 0px,
-      rgba(255, 232, 198, 0.055) 2px,
+      88deg,
+      rgba(255, 247, 230, 0.14) 0px,
+      rgba(255, 247, 230, 0.14) 2px,
       transparent 2px,
-      transparent 9px
+      transparent 8px
     ),
-    radial-gradient(circle at 46% 35%, rgba(255, 240, 214, 0.14), rgba(14, 6, 2, 0.24));
+    linear-gradient(145deg, #f4e2c4 0%, #ebd2ab 55%, #dfc094 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(48, 24, 8, 0.34),
+    inset 1px 1px 0 rgba(255, 250, 238, 0.45);
+}
+
+.cb-square-walnut-classic {
+  background-color: #6a3c1d;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(24, 10, 2, 0.19) 0px,
+      rgba(24, 10, 2, 0.19) 1px,
+      transparent 1px,
+      transparent 3.5px
+    ),
+    repeating-linear-gradient(
+      92deg,
+      rgba(156, 98, 52, 0.12) 0px,
+      rgba(156, 98, 52, 0.12) 2px,
+      transparent 2px,
+      transparent 7px
+    ),
+    linear-gradient(145deg, #754423 0%, #633719 52%, #4f2911 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(18, 7, 1, 0.56),
+    inset 1px 1px 0 rgba(255, 214, 168, 0.13);
 }
 
 .cb-wood-frame-classic {
-  background-color: #c59864;
+  background-color: #cfa16c;
   background-image:
     repeating-linear-gradient(
       90deg,
-      rgba(72, 39, 16, 0.14) 0px,
-      rgba(72, 39, 16, 0.14) 1px,
+      rgba(68, 36, 14, 0.14) 0px,
+      rgba(68, 36, 14, 0.14) 1px,
       transparent 1px,
-      transparent 7px
+      transparent 6px
     ),
-    linear-gradient(160deg, #deb686 0%, #c49661 52%, #a27342 100%);
+    linear-gradient(158deg, #e7c191 0%, #cfa06a 48%, #ac7b46 100%);
+}
+
+.cb-wood-casing-classic {
+  background-color: #4b2b14;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(16, 7, 2, 0.25) 0px,
+      rgba(16, 7, 2, 0.25) 1px,
+      transparent 1px,
+      transparent 5px
+    ),
+    linear-gradient(180deg, #7a4b27 0%, #502e15 35%, #2f1809 100%);
+}
+
+.cb-wood-side-left {
+  background: linear-gradient(90deg, #271307 0%, #4b2a13 42%, #7c4d28 85%, #a87544 100%);
+}
+
+.cb-wood-side-right {
+  background: linear-gradient(270deg, #1b0c04 0%, #3a200d 45%, #5c351a 88%, #8b5b32 100%);
 }
 
 .cb-tabletop-fallback {
-  background-color: #2b180e;
+  background-color: #21120a;
   background-image:
     repeating-linear-gradient(
       90deg,
-      rgba(15, 8, 4, 0.48) 0px,
-      rgba(15, 8, 4, 0.48) 2px,
-      rgba(68, 38, 20, 0.32) 2px,
-      rgba(45, 25, 14, 0.35) 140px
+      rgba(10, 5, 2, 0.58) 0px,
+      rgba(10, 5, 2, 0.58) 2px,
+      rgba(60, 33, 17, 0.34) 2px,
+      rgba(36, 19, 10, 0.38) 140px
     ),
-    radial-gradient(circle at 50% 45%, rgba(120, 68, 36, 0.25), rgba(12, 6, 3, 0.85));
+    radial-gradient(circle at 50% 45%, rgba(105, 58, 30, 0.24), rgba(8, 4, 2, 0.92));
 }
 
 .cb-board-3d-stage {
-  perspective: 860px;
+  perspective: 780px;
 }
 
 .cb-board-3d-plane {
-  transform: rotateX(26deg);
+  transform: rotateX(27deg);
   transform-style: preserve-3d;
-  transform-origin: center 58%;
+  transform-origin: center 55%;
 }
 
 .cb-piece-3d-upright {
-  transform: rotateX(-20deg) translateY(-7%) scaleY(1.1);
-  transform-origin: center 80%;
+  transform: rotateX(-20deg) translateY(-8%) scaleY(1.11);
+  transform-origin: center 82%;
+  filter: drop-shadow(3px 6px 4px rgba(0, 0, 0, 0.5));
 }
 
 .cb-board-texture-emerald {
@@ -122,7 +181,7 @@
       transparent 1px,
       transparent 4px
     ),
-    radial-gradient(circle at 35% 25%, rgba(255, 255, 255, 0.1), rgba(4, 24, 18, 0.18));
+    radial-gradient(circle at 28% 22%, rgba(255, 255, 255, 0.14), rgba(4, 24, 18, 0.22));
 }
 
 .cb-board-texture-midnight {
@@ -134,7 +193,7 @@
       transparent 1px,
       transparent 5px
     ),
-    radial-gradient(circle at 30% 20%, rgba(148, 163, 184, 0.12), rgba(2, 6, 23, 0.22));
+    radial-gradient(circle at 28% 20%, rgba(148, 163, 184, 0.15), rgba(2, 6, 23, 0.24));
 }
 
 .cb-legal-dot {

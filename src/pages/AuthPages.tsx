@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -12,12 +12,20 @@ import {
 import { useApp } from '../lib/i18n/useTranslation';
 import { exportGuestDataForMigration } from '../lib/repositories/localRepositories';
 import { BrandMark } from '../components/ui/BrandMark';
+import { GoogleGIcon, UserAvatar } from '../components/ui/GoogleBrandIcon';
 
 export const LoginPage: React.FC = () => {
-  const { language, refreshSessionUser } = useApp();
+  const { language, refreshSessionUser, signInWithGoogle, authBusy } = useApp();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const nextUrl = searchParams.get('next') || '/account';
+
+  const handleGoogleSignIn = async () => {
+    const ok = await signInWithGoogle();
+    if (ok) {
+      navigate(nextUrl.startsWith('/') ? nextUrl : '/account');
+    }
+  };
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -63,6 +71,25 @@ export const LoginPage: React.FC = () => {
                 : 'Sign in for rated matches and account management'}
             </p>
           </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void handleGoogleSignIn()}
+          disabled={authBusy}
+          data-testid="login-google-btn"
+          className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-xl bg-white dark:bg-[#10192B] border border-slate-300 dark:border-slate-700 hover:border-emerald-500/60 text-sm font-bold text-slate-800 dark:text-slate-100 shadow-sm transition-colors disabled:opacity-60"
+        >
+          <GoogleGIcon className="w-4 h-4 shrink-0" />
+          <span>{language === 'bn' ? 'Google দিয়ে সাইন ইন করুন' : 'Continue with Google'}</span>
+        </button>
+
+        <div className="relative flex items-center py-0.5">
+          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+          <span className="shrink mx-3 text-[11px] uppercase font-semibold text-slate-400">
+            {language === 'bn' ? 'অথবা ইমেইল দিয়ে' : 'or with email'}
+          </span>
+          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -132,8 +159,15 @@ export const LoginPage: React.FC = () => {
 };
 
 export const SignupPage: React.FC = () => {
-  const { language, refreshSessionUser } = useApp();
+  const { language, refreshSessionUser, signInWithGoogle, authBusy } = useApp();
   const navigate = useNavigate();
+
+  const handleGoogleSignUp = async () => {
+    const ok = await signInWithGoogle();
+    if (ok) {
+      navigate('/account');
+    }
+  };
 
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
@@ -178,6 +212,25 @@ export const SignupPage: React.FC = () => {
               ? 'প্রথম নিবন্ধিত ব্যবহারকারী বা ADMIN_EMAILS-এ থাকা ইমেইল অ্যাডমিন সুবিধা পায়।'
               : 'Your ratings and profile remain private unless you enable Public Profile.'}
           </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => void handleGoogleSignUp()}
+          disabled={authBusy}
+          data-testid="signup-google-btn"
+          className="w-full flex items-center justify-center gap-2.5 py-2.5 px-4 rounded-xl bg-white dark:bg-[#10192B] border border-slate-300 dark:border-slate-700 hover:border-emerald-500/60 text-sm font-bold text-slate-800 dark:text-slate-100 shadow-sm transition-colors disabled:opacity-60"
+        >
+          <GoogleGIcon className="w-4 h-4 shrink-0" />
+          <span>{language === 'bn' ? 'Google দিয়ে সাইন আপ করুন' : 'Sign up with Google'}</span>
+        </button>
+
+        <div className="relative flex items-center py-0.5">
+          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+          <span className="shrink mx-3 text-[11px] uppercase font-semibold text-slate-400">
+            {language === 'bn' ? 'অথবা ইমেইল দিয়ে' : 'or with email'}
+          </span>
+          <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3.5">
@@ -367,7 +420,7 @@ export const ResetPasswordPage: React.FC = () => {
 };
 
 export const AccountPage: React.FC = () => {
-  const { language, user, refreshSessionUser, t } = useApp();
+  const { language, user, refreshSessionUser, signInWithGoogle, signOutUser, authBusy, t } = useApp();
   const navigate = useNavigate();
 
   const [displayName, setDisplayName] = useState(user.displayName);
@@ -378,6 +431,12 @@ export const AccountPage: React.FC = () => {
   const [guestMigrationStatus, setGuestMigrationStatus] = useState<'idle' | 'done' | 'dismissed'>('idle');
   const [migrating, setMigrating] = useState(false);
 
+  useEffect(() => {
+    setDisplayName(user.displayName);
+    setBio(user.bio ?? '');
+    setIsPublic(user.isPublic ?? true);
+  }, [user.displayName, user.bio, user.isPublic]);
+
   const guestSnapshot = exportGuestDataForMigration();
 
   if (user.isGuest) {
@@ -387,10 +446,19 @@ export const AccountPage: React.FC = () => {
           <h2 className="text-xl font-extrabold">{t.guestPlayer}</h2>
           <p className="text-sm text-slate-500 dark:text-slate-400">
             {language === 'bn'
-              ? 'আপনি বর্তমানে অতিথি হিসেবে খেলছেন। রেটেড ম্যাচ ও প্রোফাইল সংরক্ষণের জন্য লগইন বা সাইনআপ করুন।'
-              : 'You are currently playing as a guest. Sign in or create an account to manage your profile and rated matches.'}
+              ? 'আপনি বর্তমানে অতিথি হিসেবে খেলছেন। রেটেড ম্যাচ ও প্রোফাইল সংরক্ষণের জন্য Google বা ইমেইল দিয়ে সাইন ইন করুন।'
+              : 'You are currently playing as a guest. Sign in with Google or email to manage your profile and rated matches.'}
           </p>
-          <div className="flex items-center justify-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => void signInWithGoogle()}
+              disabled={authBusy}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white dark:bg-[#10192B] border border-slate-300 dark:border-slate-700 hover:border-emerald-500/60 font-bold text-sm"
+            >
+              <GoogleGIcon className="w-4 h-4 shrink-0" />
+              <span>{language === 'bn' ? 'Google দিয়ে সাইন ইন' : 'Sign in with Google'}</span>
+            </button>
             <Link
               to="/login"
               className="px-5 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm"
@@ -461,8 +529,7 @@ export const AccountPage: React.FC = () => {
   };
 
   const handleLogout = async () => {
-    await fetch('/api/auth/logout', { method: 'POST' });
-    await refreshSessionUser();
+    await signOutUser();
     navigate('/');
   };
 
@@ -526,12 +593,22 @@ export const AccountPage: React.FC = () => {
       {/* Account Overview */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-6 space-y-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-          <div>
-            <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
-              {user.displayName}
-            </h2>
-            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              @{user.username} · {user.role.toUpperCase()} · {user.plan.toUpperCase()}
+          <div className="flex items-center gap-3.5 min-w-0">
+            <UserAvatar
+              photoURL={user.photoURL}
+              displayName={user.displayName}
+              isGuest={false}
+              sizeClass="w-12 h-12"
+              roundedClass="rounded-full"
+            />
+            <div className="min-w-0">
+              <h2 className="text-xl font-extrabold text-slate-900 dark:text-white truncate">
+                {user.displayName}
+              </h2>
+              <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                {user.email ? `${user.email} · ` : ''}@{user.username} · {user.role.toUpperCase()} ·{' '}
+                {user.plan.toUpperCase()}
+              </div>
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">

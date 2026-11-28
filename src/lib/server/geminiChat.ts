@@ -11,6 +11,7 @@ export interface SendCoachChatParams {
   language: 'bn' | 'en';
   history: ChatTurnInput[];
   message: string;
+  playerName?: string;
 }
 
 export interface SendCoachChatResult {
@@ -86,9 +87,13 @@ export async function sendCoachChatMessage(
   const ai = getAiClient();
   const roleCfg = getCoachRoleConfig(params.roleId);
 
+  const cleanName = params.playerName?.trim().slice(0, 60);
+  const playerContext = cleanName
+    ? `\nThe player you are coaching is named "${cleanName}". Greet or address them warmly when appropriate.`
+    : '';
   const systemInstruction = `${roleCfg.systemInstruction}\nPreferred UI language context: ${
     params.language === 'bn' ? 'Bengali (বাংলা) unless user writes in English' : 'English'
-  }.`;
+  }.${playerContext}`;
 
   const formattedHistory = normalizeHistory(params.history);
 

@@ -5,30 +5,42 @@ import { createServer as createViteServer } from 'vite';
 import { Chess } from 'chess.js';
 import Stripe from 'stripe';
 import { z } from 'zod';
+import { WebSocketServer, WebSocket } from 'ws';
 import { getServerConfig, isStripeConfigured, isSupabaseServerConfigured } from './src/lib/server/env';
 import { getCoachRoleConfig } from './src/lib/chat/chatRoles';
 import { sendCoachChatMessage } from './src/lib/server/geminiChat';
+import { verifyFirebaseIdToken } from './src/lib/server/firebaseTokenVerifier';
+import { buildGoogleUsername } from './src/lib/auth/userProfileHelpers';
+import firebaseConfig from './firebase-applet-config.json';
 import type { PlayerColor } from './src/types/chess';
 import {
   appendAudit,
   auditLogs,
   broadcastGameUpdate,
+  broadcastInviteAccepted,
+  broadcastLobbyUpdate,
   createOnlineGameRoom,
   finalizeOnlineGame,
   gameSubscribers,
+  getPublicLobbySnapshot,
   hashPassword,
+  inviteSubscribers,
+  lobbySubscribers,
   matchmakingQueue,
   onlineGames,
   privateInvites,
   processedStripeEvents,
   reportsList,
   sanitizeUserForClient,
+  sweepExpiredOnlineClocks,
   usersByEmail,
   usersById,
   usersByUsername,
   verifyPassword,
+  type OnlineGameRoom,
   type ServerUser,
 } from './src/lib/server/onlineStore';
+import { normalizeGuestPlayerId } from './src/lib/online/onlineMatchHelpers';
 import { TIME_CONTROLS } from './src/lib/chess/clock';
 import { INITIAL_ELO_RATING } from './src/config/analysis';
 import {
@@ -82,8 +94,7 @@ function verifyToken(token: string, secret: string): { userId: string; exp: numb
   }
 }
 
-function parseCookies(req: Request): Record<string, string> {
-  const header = req.headers.cookie;
+function parseCookiesFromHeader(header?: string): Record<string, string> {
   if (!header) return {};
   const result: Record<string, string> = {};
   for (const part of header.split(';')) {
@@ -94,6 +105,10 @@ function parseCookies(req: Request): Record<string, string> {
     result[k] = v;
   }
   return result;
+}
+
+function parseCookies(req: Request): Record<string, string> {
+  return parseCookiesFromHeader(req.headers.cookie);
 }
 
 function setSessionCookie(req: Request, res: Response, token: string): void {
@@ -251,6 +266,7 @@ async function startServer() {
       .max(24)
       .default([]),
     message: z.string().trim().min(1).max(2000),
+    playerName: z.string().trim().max(60).optional(),
   });
 
   app.post('/api/chat', async (req, res) => {
@@ -273,7 +289,12 @@ async function startServer() {
     }
 
     try {
-      const result = await sendCoachChatMessage(parsed.data);
+      const authUser = getAuthenticatedUser(req);
+      const effectivePlayerName = authUser?.displayName || parsed.data.playerName || undefined;
+      const result = await sendCoachChatMessage({
+        ...parsed.data,
+        playerName: effectivePlayerName,
+      });
       res.json(result);
     } catch (err: unknown) {
       const rawMsg = err instanceof Error ? err.message : String(err);
@@ -430,6 +451,87 @@ async function startServer() {
     res.json({ user: sanitizeUserForClient(user) });
   });
 
+  app.post('/api/auth/firebase', async (req, res) => {
+    const ip = req.ip || 'local';
+    if (!checkRateLimit(`firebase_auth:${ip}`, 30, 60_000)) {
+      res.status(429).json({ error: 'Too many sign-in attempts. Please wait a moment.' });
+      return;
+    }
+
+    const schema = z.object({
+      idToken: z.string().min(20).max(8000),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid Firebase ID token payload' });
+      return;
+    }
+
+    try {
+      const verified = await verifyFirebaseIdToken(parsed.data.idToken, firebaseConfig.projectId);
+      let user = usersById.get(verified.uid) ?? usersByEmail.get(verified.email);
+
+      if (user) {
+        if (user.isSuspended) {
+          res.status(403).json({ error: 'This account is currently suspended' });
+          return;
+        }
+        user.displayName = verified.displayName || user.displayName;
+        user.photoURL = verified.photoURL || user.photoURL;
+        user.authProvider = 'google';
+      } else {
+        let username = buildGoogleUsername(verified.email, verified.uid);
+        let counter = 1;
+        while (usersByUsername.has(username.toLowerCase())) {
+          username = `${buildGoogleUsername(verified.email, verified.uid).slice(0, 17)}_${counter++}`;
+        }
+
+        const isAdmin =
+          cfg.adminEmails.includes(verified.email) ||
+          verified.email === 'amranul653@gmail.com' ||
+          usersById.size === 0;
+
+        user = {
+          id: verified.uid,
+          email: verified.email,
+          username,
+          displayName: verified.displayName,
+          photoURL: verified.photoURL,
+          authProvider: 'google',
+          passwordHash: hashPassword(crypto.randomBytes(32).toString('hex')),
+          role: isAdmin ? 'admin' : 'user',
+          isSuspended: false,
+          isPublic: true,
+          bio: '',
+          plan: 'free',
+          subscriptionStatus: 'free',
+          ratings: {
+            rapid: INITIAL_ELO_RATING,
+            blitz: INITIAL_ELO_RATING,
+            bullet: INITIAL_ELO_RATING,
+            daily: INITIAL_ELO_RATING,
+          },
+          gamesPlayedByType: { rapid: 0, blitz: 0, bullet: 0, daily: 0 },
+          createdAt: new Date().toISOString(),
+        };
+        usersById.set(user.id, user);
+        usersByEmail.set(verified.email, user);
+        usersByUsername.set(username.toLowerCase(), user);
+        appendAudit(user.id, 'user_google_signup', 'user', user.id, { role: user.role });
+      }
+
+      const token = signToken(
+        { userId: user.id, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 },
+        cfg.sessionSecret
+      );
+      setSessionCookie(req, res, token);
+      res.json({ user: sanitizeUserForClient(user) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Firebase token verification failed';
+      res.status(401).json({ error: msg });
+    }
+  });
+
   app.post('/api/auth/logout', (req, res) => {
     clearSessionCookie(req, res);
     res.json({ ok: true });
@@ -509,15 +611,38 @@ async function startServer() {
     });
   });
 
-  // Online 1v1 Matchmaking & Friend Invites (supports authenticated users or signed session guest token)
-  function resolveOnlineActor(req: Request): { id: string; displayName: string; rating: number } | null {
-    const user = getAuthenticatedUser(req);
-    if (user) {
-      return { id: user.id, displayName: user.displayName, rating: user.ratings.rapid };
+  // Online 1v1 Matchmaking & Friend Invites (supports authenticated users or normalized guest session ID)
+  function resolveOnlineActorFromParts(params: {
+    cookieHeader?: string;
+    guestHeader?: string | string[];
+    guestNameHeader?: string | string[];
+  }): { id: string; displayName: string; rating: number } | null {
+    const cfg = getServerConfig();
+    const cookies = parseCookiesFromHeader(params.cookieHeader);
+    const rawCookie = cookies[COOKIE_NAME];
+    if (rawCookie) {
+      const decoded = verifyToken(rawCookie, cfg.sessionSecret);
+      if (decoded) {
+        const user = usersById.get(decoded.userId);
+        if (user && !user.isSuspended) {
+          return { id: user.id, displayName: user.displayName, rating: user.ratings.rapid };
+        }
+      }
     }
-    const guestHeader = req.headers['x-cb-player-id'];
-    const rawGuestName = req.headers['x-cb-player-name'];
-    if (typeof guestHeader === 'string' && guestHeader.length >= 6 && guestHeader.length <= 64) {
+
+    const rawGuestId = Array.isArray(params.guestHeader)
+      ? params.guestHeader[0]
+      : params.guestHeader;
+    const rawGuestName = Array.isArray(params.guestNameHeader)
+      ? params.guestNameHeader[0]
+      : params.guestNameHeader;
+
+    if (
+      typeof rawGuestId === 'string' &&
+      /^[a-zA-Z0-9:_-]{6,64}$/.test(rawGuestId.trim())
+    ) {
+      const normalizedId = normalizeGuestPlayerId(rawGuestId);
+      if (!normalizedId) return null;
       let decodedName = '';
       if (typeof rawGuestName === 'string' && rawGuestName.trim()) {
         try {
@@ -527,13 +652,61 @@ async function startServer() {
         }
       }
       return {
-        id: `guest:${guestHeader}`,
+        id: normalizedId,
         displayName: decodedName ? decodedName.slice(0, 24) : 'Guest Player',
         rating: INITIAL_ELO_RATING,
       };
     }
     return null;
   }
+
+  function resolveOnlineActor(req: Request): { id: string; displayName: string; rating: number } | null {
+    return resolveOnlineActorFromParts({
+      cookieHeader: req.headers.cookie,
+      guestHeader: req.headers['x-cb-player-id'],
+      guestNameHeader: req.headers['x-cb-player-name'],
+    });
+  }
+
+  app.get('/api/online/lobby', (_req, res) => {
+    sweepExpiredOnlineClocks();
+    res.json(getPublicLobbySnapshot());
+  });
+
+  app.get('/api/online/active', (req, res) => {
+    sweepExpiredOnlineClocks();
+    const actor = resolveOnlineActor(req);
+    if (!actor) {
+      res.json({ game: null, pendingInvite: null, inQueue: false });
+      return;
+    }
+
+    let activeGame: OnlineGameRoom | null = null;
+    for (const g of onlineGames.values()) {
+      if (g.status === 'active' && (g.whiteUserId === actor.id || g.blackUserId === actor.id)) {
+        activeGame = g;
+        break;
+      }
+    }
+
+    let pendingInvite = null;
+    for (const inv of privateInvites.values()) {
+      if (
+        inv.status === 'pending' &&
+        inv.expiresAt > Date.now() &&
+        inv.creatorUserId === actor.id
+      ) {
+        pendingInvite = inv;
+        break;
+      }
+    }
+
+    res.json({
+      game: activeGame,
+      pendingInvite,
+      inQueue: matchmakingQueue.has(actor.id),
+    });
+  });
 
   app.post('/api/online/queue/join', (req, res) => {
     const actor = resolveOnlineActor(req);
@@ -553,6 +726,16 @@ async function startServer() {
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid queue parameters' });
       return;
+    }
+
+    // If actor already has an active online match, reconnect to it cleanly
+    for (const g of onlineGames.values()) {
+      if (g.status === 'active' && (g.whiteUserId === actor.id || g.blackUserId === actor.id)) {
+        matchmakingQueue.delete(actor.id);
+        broadcastLobbyUpdate();
+        res.json({ matched: true, game: g });
+        return;
+      }
     }
 
     // Rated mode requires signed-in account
@@ -577,6 +760,7 @@ async function startServer() {
           timeControlId: parsed.data.timeControlId,
           rated,
         });
+        broadcastLobbyUpdate();
         res.json({ matched: true, game });
         return;
       }
@@ -590,12 +774,57 @@ async function startServer() {
       rated,
       joinedAt: Date.now(),
     });
+    broadcastLobbyUpdate();
     res.json({ matched: false, queued: true });
+  });
+
+  app.post('/api/online/queue/accept/:targetUserId', (req, res) => {
+    const actor = resolveOnlineActor(req);
+    if (!actor) {
+      res.status(401).json({ error: 'Player identity required' });
+      return;
+    }
+    const targetId = decodeURIComponent(req.params.targetUserId);
+    if (targetId === actor.id) {
+      res.status(400).json({ error: 'Cannot match against yourself' });
+      return;
+    }
+    const waiting = matchmakingQueue.get(targetId);
+    if (!waiting) {
+      res.status(404).json({ error: 'Challenge is no longer available' });
+      return;
+    }
+    const isAuthUser = !actor.id.startsWith('guest:');
+    if (waiting.rated && !isAuthUser) {
+      res.status(403).json({ error: 'Sign in required for rated matches' });
+      return;
+    }
+
+    matchmakingQueue.delete(targetId);
+    matchmakingQueue.delete(actor.id);
+
+    const whiteFirst = Math.random() < 0.5;
+    const otherPlayer = {
+      id: waiting.userId,
+      displayName: waiting.displayName,
+      rating: waiting.rating,
+    };
+    const game = createOnlineGameRoom({
+      whiteUser: whiteFirst ? otherPlayer : actor,
+      blackUser: whiteFirst ? actor : otherPlayer,
+      timeControlId: waiting.timeControlId,
+      rated: waiting.rated,
+    });
+    broadcastLobbyUpdate();
+    res.json({ matched: true, game });
   });
 
   app.post('/api/online/queue/cancel', (req, res) => {
     const actor = resolveOnlineActor(req);
-    if (actor) matchmakingQueue.delete(actor.id);
+    if (actor) {
+      matchmakingQueue.delete(actor.id);
+      broadcastLobbyUpdate();
+    }
     res.json({ ok: true });
   });
 
@@ -646,6 +875,20 @@ async function startServer() {
     res.status(201).json({ invite });
   });
 
+  app.post('/api/online/invites/:code/cancel', (req, res) => {
+    const actor = resolveOnlineActor(req);
+    const code = req.params.code.toUpperCase();
+    const invite = privateInvites.get(code);
+    if (!actor || !invite || invite.creatorUserId !== actor.id) {
+      res.status(404).json({ error: 'Invite not found' });
+      return;
+    }
+    if (invite.status === 'pending') {
+      invite.status = 'expired';
+    }
+    res.json({ ok: true });
+  });
+
   app.get('/api/online/invites/:code', (req, res) => {
     const invite = privateInvites.get(req.params.code.toUpperCase());
     if (!invite) {
@@ -665,7 +908,8 @@ async function startServer() {
       res.status(401).json({ error: 'Player identity required' });
       return;
     }
-    const invite = privateInvites.get(req.params.code.toUpperCase());
+    const code = req.params.code.toUpperCase();
+    const invite = privateInvites.get(code);
     if (!invite) {
       res.status(404).json({ error: 'Invite code not found' });
       return;
@@ -679,10 +923,11 @@ async function startServer() {
       return;
     }
 
+    const creatorUser = usersById.get(invite.creatorUserId);
     const creatorObj = {
       id: invite.creatorUserId,
       displayName: invite.creatorName,
-      rating: INITIAL_ELO_RATING,
+      rating: creatorUser?.ratings.rapid ?? INITIAL_ELO_RATING,
     };
     const creatorPlaysWhite =
       invite.creatorColorPref === 'w' ||
@@ -696,10 +941,15 @@ async function startServer() {
     });
     invite.status = 'accepted';
     invite.gameId = game.id;
+    matchmakingQueue.delete(invite.creatorUserId);
+    matchmakingQueue.delete(actor.id);
+    broadcastInviteAccepted(code, game);
+    broadcastLobbyUpdate();
     res.json({ game });
   });
 
   app.get('/api/online/games/:id', (req, res) => {
+    sweepExpiredOnlineClocks();
     const game = onlineGames.get(req.params.id);
     if (!game) {
       res.status(404).json({ error: 'Game not found' });
@@ -941,6 +1191,7 @@ async function startServer() {
     }
     const result = game.whiteUserId === actor.id ? '0-1' : '1-0';
     finalizeOnlineGame(game, result, 'resignation');
+    broadcastLobbyUpdate();
     res.json({ game });
   });
 
@@ -951,11 +1202,16 @@ async function startServer() {
       res.status(400).json({ error: 'Cannot abort' });
       return;
     }
+    if (game.whiteUserId !== actor.id && game.blackUserId !== actor.id) {
+      res.status(403).json({ error: 'Not a participant' });
+      return;
+    }
     if (game.moves.length > 2) {
       res.status(400).json({ error: 'Game can only be aborted in the first two moves' });
       return;
     }
     finalizeOnlineGame(game, '1/2-1/2', 'aborted');
+    broadcastLobbyUpdate();
     res.json({ game });
   });
 
@@ -987,6 +1243,7 @@ async function startServer() {
       broadcastGameUpdate(game);
     } else if (action.data === 'accept' && game.drawOfferFrom && game.drawOfferFrom !== color) {
       finalizeOnlineGame(game, '1/2-1/2', 'draw_agreement');
+      broadcastLobbyUpdate();
     }
     res.json({ game });
   });
@@ -1014,6 +1271,7 @@ async function startServer() {
       });
       game.nextRematchGameId = nextGame.id;
       broadcastGameUpdate(game);
+      broadcastLobbyUpdate();
       res.json({ game, rematchGame: nextGame });
       return;
     }
@@ -1288,6 +1546,117 @@ async function startServer() {
 
   const PORT = 3000;
   const httpServer = http.createServer(app);
+
+  // Real-time WebSocket server for Online 1v1 Lobby, Invites, Moves, Clocks & Chat
+  const wss = new WebSocketServer({ noServer: true });
+
+  httpServer.on('upgrade', (req, socket, head) => {
+    try {
+      const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+      if (url.pathname !== '/ws/online') return;
+      wss.handleUpgrade(req, socket, head, (ws) => {
+        wss.emit('connection', ws, req);
+      });
+    } catch {
+      socket.destroy();
+    }
+  });
+
+  wss.on('connection', (ws: WebSocket, req: http.IncomingMessage) => {
+    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const actor = resolveOnlineActorFromParts({
+      cookieHeader: req.headers.cookie,
+      guestHeader: url.searchParams.get('playerId') ?? req.headers['x-cb-player-id'],
+      guestNameHeader: url.searchParams.get('playerName') ?? req.headers['x-cb-player-name'],
+    });
+
+    const cleanups: Array<() => void> = [];
+    const sendJson = (payload: unknown) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
+      }
+    };
+
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString()) as {
+          type?: string;
+          gameId?: string;
+          code?: string;
+        };
+
+        if (msg.type === 'ping') {
+          sendJson({ type: 'pong', ts: Date.now() });
+          return;
+        }
+
+        if (msg.type === 'subscribe_lobby') {
+          const onLobby = () => sendJson({ type: 'lobby_state', ...getPublicLobbySnapshot() });
+          lobbySubscribers.add(onLobby);
+          cleanups.push(() => lobbySubscribers.delete(onLobby));
+          onLobby();
+          return;
+        }
+
+        if (msg.type === 'subscribe_invite' && typeof msg.code === 'string') {
+          const code = msg.code.trim().toUpperCase();
+          const invite = privateInvites.get(code);
+          if (invite?.gameId) {
+            const existing = onlineGames.get(invite.gameId);
+            if (existing) {
+              sendJson({ type: 'invite_accepted', code, game: existing });
+              return;
+            }
+          }
+          const onAccepted = (game: OnlineGameRoom) => {
+            sendJson({ type: 'invite_accepted', code, game });
+          };
+          let set = inviteSubscribers.get(code);
+          if (!set) {
+            set = new Set();
+            inviteSubscribers.set(code, set);
+          }
+          set.add(onAccepted);
+          cleanups.push(() => set?.delete(onAccepted));
+          return;
+        }
+
+        if (msg.type === 'subscribe_game' && typeof msg.gameId === 'string') {
+          const game = onlineGames.get(msg.gameId);
+          if (!game) {
+            sendJson({ type: 'error', error: 'Game not found' });
+            return;
+          }
+          const onGame = (g: OnlineGameRoom) => sendJson({ type: 'game_state', game: g });
+          let set = gameSubscribers.get(game.id);
+          if (!set) {
+            set = new Set();
+            gameSubscribers.set(game.id, set);
+          }
+          set.add(onGame);
+          cleanups.push(() => set?.delete(onGame));
+          sendJson({ type: 'game_state', game, actorId: actor?.id ?? null });
+        }
+      } catch {
+        // ignore malformed frame
+      }
+    });
+
+    ws.on('close', () => {
+      for (const fn of cleanups) fn();
+      cleanups.length = 0;
+    });
+
+    ws.on('error', () => {
+      for (const fn of cleanups) fn();
+      cleanups.length = 0;
+    });
+  });
+
+  // Authoritative 1-second timeout sweeper for active timed online games
+  setInterval(() => {
+    sweepExpiredOnlineClocks();
+  }, 1000).unref();
 
   // Vite dev middleware or production static serving
   if (process.env.NODE_ENV !== 'production') {

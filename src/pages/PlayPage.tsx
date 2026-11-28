@@ -78,6 +78,7 @@ import {
   saveActiveLocalGameSnapshot,
   touchStreakAndPractice,
 } from '../lib/repositories/localRepositories';
+import { formatResultReasonLabel } from '../lib/storage/offlineMatchStorage';
 import { XP_REWARDS } from '../config/xp';
 import type {
   ComputerDifficulty,
@@ -90,6 +91,13 @@ import type {
   PlayerColor,
   TimeControlId,
 } from '../types/chess';
+import {
+  canAbortOnlineGame,
+  computeLiveOnlineClocks,
+  normalizeGuestPlayerId,
+  onlineRoomToGameSummary,
+  resolveOnlinePlayerColor,
+} from '../lib/online/onlineMatchHelpers';
 import type { OnlineGameRoom } from '../lib/server/onlineStore';
 
 type PlayTab = GameMode | 'saved';
@@ -104,7 +112,7 @@ const activeLocalSchema = z.object({
 
 export const PlayPage: React.FC = () => {
   const { t, language, settings, updateSettings, progress, setProgress, user, effectivePlan } = useApp();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const initialTab = (searchParams.get('mode') as PlayTab) || 'local';
   const initialTc = (searchParams.get('tc') as TimeControlId) || '10m';
@@ -168,6 +176,12 @@ export const PlayPage: React.FC = () => {
 
   // Online game state
   const [onlineGame, setOnlineGame] = useState<OnlineGameRoom | null>(null);
+  const [onlineNowMs, setOnlineNowMs] = useState<number>(() => Date.now());
+  const [onlineActionError, setOnlineActionError] = useState<string | null>(null);
+  const [dismissedOnlineResultId, setDismissedOnlineResultId] = useState<string | null>(null);
+  const savedOnlineGameIdsRef = useRef<Set<string>>(new Set());
+  const leftOnlineGameIdsRef = useRef<Set<string>>(new Set());
+
   const guestSessionId = useMemo(() => {
     const key = 'cb_online_guest_id';
     const existing = typeof window !== 'undefined' ? window.localStorage.getItem(key) : null;
@@ -179,7 +193,7 @@ export const PlayPage: React.FC = () => {
 
   const playerIdentity = useMemo(
     () => ({
-      id: user.isGuest ? `guest:${guestSessionId}` : user.id,
+      id: user.isGuest ? normalizeGuestPlayerId(guestSessionId) : user.id,
       name: user.isGuest ? t.guestPlayer : user.displayName,
     }),
     [user, guestSessionId, t.guestPlayer]
@@ -435,28 +449,180 @@ export const PlayPage: React.FC = () => {
     };
   }, [activeTab]);
 
-  // Subscribe to Online 1v1 SSE stream
+  const handleJoinOnlineGame = useCallback(
+    (game: OnlineGameRoom) => {
+      leftOnlineGameIdsRef.current.delete(game.id);
+      setOnlineGame((prev) => {
+        if (prev?.id && prev.id !== game.id) {
+          leftOnlineGameIdsRef.current.add(prev.id);
+        }
+        return game;
+      });
+      setOnlineNowMs(Date.now());
+      setOnlineActionError(null);
+      setDismissedOnlineResultId(null);
+      setViewPly(null);
+      setHintText(null);
+      setHintSquares(null);
+      setActiveTab('online');
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('mode', 'online');
+          next.set('game', game.id);
+          next.delete('invite');
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
+
+  // Deep-link support for /play?mode=online&game=<id> (only when no online game is active)
   useEffect(() => {
-    if (!onlineGame) return;
-    const es = new EventSource(`/api/online/games/${onlineGame.id}/stream`);
+    const gameIdParam = searchParams.get('game');
+    if (
+      !gameIdParam ||
+      onlineGame ||
+      leftOnlineGameIdsRef.current.has(gameIdParam)
+    ) {
+      return;
+    }
+    let cancelled = false;
+    fetch(`/api/online/games/${encodeURIComponent(gameIdParam)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d?.game && !leftOnlineGameIdsRef.current.has(gameIdParam)) {
+          handleJoinOnlineGame(d.game as OnlineGameRoom);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [searchParams, onlineGame, handleJoinOnlineGame]);
+
+  // Real-time WebSocket + SSE dual sync for active Online 1v1 game
+  useEffect(() => {
+    if (!onlineGame?.id) return;
+    const gameId = onlineGame.id;
+    let disposed = false;
+    let rematchFollowed = false;
+    let wsReconnectTimer: number | null = null;
+    let ws: WebSocket | null = null;
+
+    const applyUpdate = (updated: OnlineGameRoom) => {
+      if (disposed || updated.id !== gameId) return;
+      setOnlineGame(updated);
+      setOnlineNowMs(Date.now());
+      setViewPly(null);
+      if (updated.nextRematchGameId && !rematchFollowed) {
+        rematchFollowed = true;
+        fetch(`/api/online/games/${encodeURIComponent(updated.nextRematchGameId)}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (!disposed && d?.game) {
+              handleJoinOnlineGame(d.game as OnlineGameRoom);
+            }
+          })
+          .catch(() => {
+            rematchFollowed = false;
+          });
+      }
+    };
+
+    const connectWs = () => {
+      if (disposed || typeof window === 'undefined') return;
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const qs = new URLSearchParams({
+        playerId: playerIdentity.id,
+        playerName: playerIdentity.name,
+      });
+      const socket = new WebSocket(`${proto}//${window.location.host}/ws/online?${qs.toString()}`);
+      ws = socket;
+      socket.onopen = () => {
+        if (disposed) {
+          socket.close();
+          return;
+        }
+        socket.send(JSON.stringify({ type: 'subscribe_game', gameId }));
+      };
+      socket.onmessage = (event) => {
+        try {
+          const payload = JSON.parse(event.data as string) as {
+            type?: string;
+            game?: OnlineGameRoom;
+          };
+          if (payload.type === 'game_state' && payload.game) {
+            applyUpdate(payload.game);
+          }
+        } catch {
+          // ignore invalid frame
+        }
+      };
+      socket.onclose = () => {
+        if (!disposed) {
+          wsReconnectTimer = window.setTimeout(connectWs, 2500);
+        }
+      };
+    };
+
+    connectWs();
+
+    const es = new EventSource(`/api/online/games/${encodeURIComponent(gameId)}/stream`);
     es.onmessage = (e) => {
       try {
         const updated = JSON.parse(e.data) as OnlineGameRoom;
-        setOnlineGame(updated);
-        if (updated.nextRematchGameId) {
-          fetch(`/api/online/games/${updated.nextRematchGameId}`)
-            .then((r) => r.json())
-            .then((d) => {
-              if (d.game) setOnlineGame(d.game);
-            })
-            .catch(() => undefined);
-        }
+        applyUpdate(updated);
       } catch {
         // ignore parse issue
       }
     };
-    return () => es.close();
-  }, [onlineGame?.id]);
+
+    return () => {
+      disposed = true;
+      if (wsReconnectTimer) window.clearTimeout(wsReconnectTimer);
+      ws?.close();
+      es.close();
+    };
+  }, [onlineGame?.id, playerIdentity.id, playerIdentity.name, handleJoinOnlineGame]);
+
+  // Live clock ticker during active timed online matches
+  useEffect(() => {
+    if (
+      activeTab !== 'online' ||
+      !onlineGame ||
+      onlineGame.status !== 'active' ||
+      onlineGame.moves.length < 1
+    ) {
+      return;
+    }
+    setOnlineNowMs(Date.now());
+    const timer = window.setInterval(() => {
+      setOnlineNowMs(Date.now());
+    }, 400);
+    return () => window.clearInterval(timer);
+  }, [activeTab, onlineGame?.id, onlineGame?.status, onlineGame?.moves.length, onlineGame?.lastMoveAt]);
+
+  // Persist finished online match once to Saved Games & Progress
+  useEffect(() => {
+    if (
+      !onlineGame ||
+      (onlineGame.status !== 'completed' && onlineGame.status !== 'abandoned')
+    ) {
+      return;
+    }
+    if (savedOnlineGameIdsRef.current.has(onlineGame.id)) return;
+    savedOnlineGameIdsRef.current.add(onlineGame.id);
+
+    const viewerColor = resolveOnlinePlayerColor(onlineGame, playerIdentity.id);
+    const summary = onlineRoomToGameSummary(onlineGame, viewerColor);
+    const userWon =
+      (viewerColor === 'w' && onlineGame.result === '1-0') ||
+      (viewerColor === 'b' && onlineGame.result === '0-1');
+    void persistFinishedGame(summary, userWon, onlineGame.reason === 'checkmate');
+  }, [onlineGame, persistFinishedGame, playerIdentity.id]);
 
   const startFreshGame = (tcOverride?: TimeControlId, modeOverride?: PlayTab) => {
     const tc = tcOverride ?? timeControlId;
@@ -540,10 +706,12 @@ export const PlayPage: React.FC = () => {
 
     // Online mode
     if (activeTab === 'online' && onlineGame) {
+      if (viewPly !== null || onlineGame.status !== 'active') return;
       if (isPromotionMove(onlineGame.fen, from, to)) {
         setPendingPromotion({ from, to });
         return;
       }
+      setOnlineActionError(null);
       try {
         const res = await fetch(`/api/online/games/${onlineGame.id}/move`, {
           method: 'POST',
@@ -554,12 +722,19 @@ export const PlayPage: React.FC = () => {
           },
           body: JSON.stringify({ from, to }),
         });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.game) setOnlineGame(data.game);
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.game) {
+          setOnlineGame(data.game);
+          setOnlineNowMs(Date.now());
+        } else if (!res.ok) {
+          setOnlineActionError(
+            data.error || (language === 'bn' ? 'চালটি গ্রহণ করা যায়নি' : 'Move could not be played')
+          );
         }
       } catch {
-        // ignore network glitch
+        setOnlineActionError(
+          language === 'bn' ? 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন' : 'Network error sending move'
+        );
       }
       return;
     }
@@ -584,18 +759,30 @@ export const PlayPage: React.FC = () => {
       return;
     }
     if (activeTab === 'online' && onlineGame) {
-      const res = await fetch(`/api/online/games/${onlineGame.id}/move`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-cb-player-id': playerIdentity.id,
-          'x-cb-player-name': encodeURIComponent(playerIdentity.name),
-        },
-        body: JSON.stringify({ from, to, promotion: piece }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.game) setOnlineGame(data.game);
+      setOnlineActionError(null);
+      try {
+        const res = await fetch(`/api/online/games/${onlineGame.id}/move`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-cb-player-id': playerIdentity.id,
+            'x-cb-player-name': encodeURIComponent(playerIdentity.name),
+          },
+          body: JSON.stringify({ from, to, promotion: piece }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.game) {
+          setOnlineGame(data.game);
+          setOnlineNowMs(Date.now());
+        } else if (!res.ok) {
+          setOnlineActionError(
+            data.error || (language === 'bn' ? 'প্রোমোশন ব্যর্থ হয়েছে' : 'Promotion move rejected')
+          );
+        }
+      } catch {
+        setOnlineActionError(
+          language === 'bn' ? 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন' : 'Network error sending move'
+        );
       }
       return;
     }
@@ -693,6 +880,74 @@ export const PlayPage: React.FC = () => {
     }
   };
 
+  const handleOnlineAbort = async () => {
+    if (!onlineGame) return;
+    setOnlineActionError(null);
+    try {
+      const res = await fetch(`/api/online/games/${onlineGame.id}/abort`, {
+        method: 'POST',
+        headers: {
+          'x-cb-player-id': playerIdentity.id,
+          'x-cb-player-name': encodeURIComponent(playerIdentity.name),
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.game) {
+        setOnlineGame(data.game);
+      } else {
+        setOnlineActionError(data.error || 'Could not abort match');
+      }
+    } catch {
+      setOnlineActionError('Network error');
+    }
+  };
+
+  const handleOnlineRematch = async () => {
+    if (!onlineGame) return;
+    setOnlineActionError(null);
+    try {
+      const res = await fetch(`/api/online/games/${onlineGame.id}/rematch`, {
+        method: 'POST',
+        headers: {
+          'x-cb-player-id': playerIdentity.id,
+          'x-cb-player-name': encodeURIComponent(playerIdentity.name),
+        },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (data.rematchGame) {
+          handleJoinOnlineGame(data.rematchGame as OnlineGameRoom);
+        } else if (data.game) {
+          setOnlineGame(data.game as OnlineGameRoom);
+        }
+      } else {
+        setOnlineActionError(data.error || 'Could not request rematch');
+      }
+    } catch {
+      setOnlineActionError('Network error');
+    }
+  };
+
+  const handleBackToOnlineLobby = () => {
+    if (onlineGame?.id) {
+      leftOnlineGameIdsRef.current.add(onlineGame.id);
+    }
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('mode', 'online');
+        next.delete('game');
+        next.delete('invite');
+        return next;
+      },
+      { replace: true }
+    );
+    setOnlineGame(null);
+    setViewPly(null);
+    setOnlineActionError(null);
+    setDismissedOnlineResultId(null);
+  };
+
   // Derive active board props depending on mode
   const activeFen =
     activeTab === 'saved' && replayGame
@@ -702,7 +957,11 @@ export const PlayPage: React.FC = () => {
       : activeTab === 'lan'
       ? lanHook.state.fen
       : activeTab === 'online' && onlineGame
-      ? onlineGame.fen
+      ? viewPly !== null
+        ? viewPly === 0
+          ? new Chess().fen()
+          : onlineGame.moves[viewPly - 1]?.fenAfter ?? onlineGame.fen
+        : onlineGame.fen
       : viewPly !== null
       ? viewPly === 0
         ? new Chess().fen()
@@ -733,13 +992,34 @@ export const PlayPage: React.FC = () => {
 
   const activeClock = activeTab === 'lan' ? lanHook.clock : clock;
 
-  const onlineMyColor: PlayerColor | null = onlineGame
-    ? onlineGame.whiteUserId === playerIdentity.id
-      ? 'w'
-      : onlineGame.blackUserId === playerIdentity.id
-      ? 'b'
-      : null
-    : null;
+  const onlineMyColor: PlayerColor | null = useMemo(
+    () => (onlineGame ? resolveOnlinePlayerColor(onlineGame, playerIdentity.id) : null),
+    [onlineGame, playerIdentity.id]
+  );
+
+  const liveOnlineClocks = useMemo(
+    () => (onlineGame ? computeLiveOnlineClocks(onlineGame, onlineNowMs) : null),
+    [onlineGame, onlineNowMs]
+  );
+
+  const onlineGameOver: {
+    result: GameResult;
+    reason: GameResultReason;
+  } | null =
+    activeTab === 'online' &&
+    onlineGame &&
+    (onlineGame.status === 'completed' || onlineGame.status === 'abandoned')
+      ? {
+          result: onlineGame.result,
+          reason: onlineGame.reason ?? 'resignation',
+        }
+      : null;
+
+  const isCurrentGameOver =
+    Boolean(gameOverResult) ||
+    (activeTab === 'lan' && lanHook.state.status === 'ended') ||
+    Boolean(onlineGameOver) ||
+    boardStatus.isGameOver;
 
   const boardOrientation: PlayerColor =
     activeTab === 'lan'
@@ -756,7 +1036,9 @@ export const PlayPage: React.FC = () => {
       : activeTab === 'lan'
       ? lanHook.state.status === 'playing' && boardStatus.turn === lanHook.state.localColor
       : activeTab === 'online' && onlineGame
-      ? onlineGame.status === 'active' && onlineMyColor === boardStatus.turn
+      ? onlineGame.status === 'active' &&
+        viewPly === null &&
+        onlineMyColor === boardStatus.turn
       : false;
 
   const allowedColor: PlayerColor | 'both' =
@@ -780,6 +1062,32 @@ export const PlayPage: React.FC = () => {
     if (activeTab === 'computer' && computerThinking) return t.play.thinking;
     if (activeTab === 'lan' && lanHook.state.opponentDisconnected) {
       return language === 'bn' ? 'প্রতিপক্ষের সংযোগ বিচ্ছিন্ন' : 'Opponent disconnected';
+    }
+    if (activeTab === 'online' && onlineGame) {
+      if (onlineGame.status !== 'active') {
+        if (onlineGame.reason === 'checkmate') return t.play.checkmate;
+        if (onlineGame.reason === 'stalemate') return t.play.stalemate;
+        if (onlineGame.reason === 'timeout') return t.play.timeout;
+        if (onlineGame.reason === 'resignation') {
+          return language === 'bn' ? 'পদত্যাগে খেলা সমাপ্ত' : 'Match ended by resignation';
+        }
+        if (onlineGame.reason === 'aborted') {
+          return language === 'bn' ? 'ম্যাচ বাতিল হয়েছে' : 'Match aborted';
+        }
+        return t.play.draw;
+      }
+      const turnLabel = boardStatus.turn === 'w' ? t.play.turnWhite : t.play.turnBlack;
+      const myTurnNote = onlineMyColor
+        ? onlineMyColor === boardStatus.turn
+          ? language === 'bn'
+            ? 'আপনার চাল'
+            : 'Your turn'
+          : language === 'bn'
+          ? 'প্রতিপক্ষের চাল'
+          : "Opponent's turn"
+        : null;
+      const checkPart = boardStatus.inCheck ? ` · ${t.play.check}` : '';
+      return myTurnNote ? `${turnLabel}${checkPart} · ${myTurnNote}` : `${turnLabel}${checkPart}`;
     }
     if (gameOverResult) {
       if (gameOverResult.reason === 'checkmate') return t.play.checkmate;
@@ -825,20 +1133,25 @@ export const PlayPage: React.FC = () => {
 
   const renderPlayerCard = (color: PlayerColor) => {
     const label = color === 'w' ? whiteLabel : blackLabel;
-    const isTurn = boardStatus.turn === color && !gameOverResult;
+    const isTurn = !isCurrentGameOver && boardStatus.turn === color;
     const ms =
-      activeTab === 'online' && onlineGame
+      activeTab === 'online' && onlineGame && liveOnlineClocks
         ? color === 'w'
-          ? onlineGame.whiteMs
-          : onlineGame.blackMs
+          ? liveOnlineClocks.whiteMs
+          : liveOnlineClocks.blackMs
         : color === 'w'
         ? activeClock.whiteMs
         : activeClock.blackMs;
+    const clockTicking =
+      activeTab === 'online'
+        ? Boolean(onlineGame && onlineGame.status === 'active' && onlineGame.moves.length >= 1)
+        : activeClock.running;
     const captured = color === 'w' ? material.capturedByWhite : material.capturedByBlack;
     const adv = color === 'w' ? material.advantageWhite : -material.advantageWhite;
 
     return (
       <div
+        data-testid={`player-card-${color}`}
         className={`flex items-center justify-between gap-3 px-3.5 py-2 rounded-xl border transition-colors ${
           isTurn
             ? 'border-emerald-500/60 bg-emerald-500/10'
@@ -860,7 +1173,7 @@ export const PlayPage: React.FC = () => {
               <span>{label}</span>
               {isTurn && (
                 <span className="text-[11px] font-semibold text-emerald-500">
-                  {activeClock.running ? t.play.clockRunning : ''}
+                  {clockTicking ? t.play.clockRunning : ''}
                 </span>
               )}
             </div>
@@ -891,13 +1204,6 @@ export const PlayPage: React.FC = () => {
     );
   };
 
-  const isCurrentGameOver =
-    Boolean(gameOverResult) ||
-    (activeTab === 'lan' && lanHook.state.status === 'ended') ||
-    (activeTab === 'online' &&
-      (onlineGame?.status === 'completed' || onlineGame?.status === 'abandoned')) ||
-    boardStatus.isGameOver;
-
   const [lastSoundEvent, setLastSoundEvent] = useState<ChessSoundEvent | null>(null);
   const prevSoundTrackerRef = useRef<{
     tab: PlayTab;
@@ -912,6 +1218,7 @@ export const PlayPage: React.FC = () => {
   const resolveSoundOutcome = useCallback((): 'win' | 'loss' | 'draw' | undefined => {
     const result: GameResult =
       gameOverResult?.result ??
+      onlineGameOver?.result ??
       (boardStatus.isGameOver ? boardStatus.result : '*');
     if (result === '*') {
       if (activeTab === 'lan' && lanHook.state.status === 'ended') {
@@ -949,6 +1256,7 @@ export const PlayPage: React.FC = () => {
     lanHook.state.localColor,
     lanHook.state.result,
     lanHook.state.status,
+    onlineGameOver?.result,
     onlineMyColor,
   ]);
 
@@ -1255,7 +1563,8 @@ export const PlayPage: React.FC = () => {
         <OnlineArenaPanel
           activeGame={onlineGame}
           playerIdentity={playerIdentity}
-          onGameJoined={(game) => setOnlineGame(game)}
+          initialInviteCode={searchParams.get('invite')}
+          onGameJoined={handleJoinOnlineGame}
         />
       )}
 
@@ -1297,7 +1606,7 @@ export const PlayPage: React.FC = () => {
                 />
                 <div
                   aria-hidden="true"
-                  className="absolute inset-0 bg-[radial-gradient(circle_at_50%_46%,rgba(20,10,4,0.06)_24%,rgba(8,4,2,0.68)_100%)] pointer-events-none"
+                  className="absolute inset-0 bg-[radial-gradient(circle_at_50%_46%,rgba(24,12,5,0.04)_20%,rgba(6,3,1,0.76)_100%)] pointer-events-none"
                 />
 
                 {/* Top-Left Vertical Icon Stack: Menu, Reset, Sound */}
@@ -1467,7 +1776,7 @@ export const PlayPage: React.FC = () => {
                 <FloatingBoardReactions bursts={floatingBursts} />
 
                 {/* 3D Natural Wood Chessboard Centered on Plank Table */}
-                <div className="relative z-10 px-10 sm:px-16 pt-2 pb-4 sm:pb-6 flex justify-center">
+                <div className="relative z-10 px-10 sm:px-16 pt-3.5 sm:pt-4.5 pb-5 sm:pb-7 flex justify-center">
                   <ArenaChessBoard
                     fen={activeFen}
                     orientation={boardOrientation}
@@ -1486,7 +1795,9 @@ export const PlayPage: React.FC = () => {
                         isGameOver: isCurrentGameOver,
                         result:
                           gameOverResult?.result ??
-                          (activeTab === 'saved' && replayGame
+                          (activeTab === 'online' && onlineGame && onlineGame.status !== 'active'
+                            ? onlineGame.result
+                            : activeTab === 'saved' && replayGame
                             ? replayGame.result
                             : boardStatus.result),
                         language,
@@ -1669,6 +1980,47 @@ export const PlayPage: React.FC = () => {
                 </div>
               )}
 
+              {onlineActionError && activeTab === 'online' && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 text-xs text-rose-300"
+                >
+                  {onlineActionError}
+                </div>
+              )}
+
+              {activeTab === 'online' &&
+                onlineGame &&
+                onlineGame.status === 'active' &&
+                onlineGame.drawOfferFrom === onlineMyColor && (
+                  <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-300">
+                    {language === 'bn'
+                      ? 'ড্র প্রস্তাব পাঠানো হয়েছে — প্রতিপক্ষের উত্তরের অপেক্ষায়।'
+                      : 'Draw offer sent — waiting for opponent response.'}
+                  </div>
+                )}
+
+              {activeTab === 'online' &&
+                onlineGame &&
+                onlineGame.status !== 'active' &&
+                onlineGame.rematchFrom &&
+                onlineGame.rematchFrom !== onlineMyColor && (
+                  <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-emerald-300">
+                      {language === 'bn'
+                        ? 'প্রতিপক্ষ রিম্যাচ খেলতে চায়!'
+                        : 'Opponent wants a rematch!'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleOnlineRematch()}
+                      className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold"
+                    >
+                      {language === 'bn' ? 'রিম্যাচ গ্রহণ' : 'Accept Rematch'}
+                    </button>
+                  </div>
+                )}
+
               {activeTab === 'lan' && lanHook.state.opponentDisconnected && (
                 <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-between gap-2 text-xs text-rose-300">
                   <span>
@@ -1700,7 +2052,11 @@ export const PlayPage: React.FC = () => {
               blackName={blackLabel}
               result={
                 gameOverResult?.result ??
-                (activeTab === 'saved' && replayGame ? replayGame.result : '*')
+                (activeTab === 'online' && onlineGame && onlineGame.status !== 'active'
+                  ? onlineGame.result
+                  : activeTab === 'saved' && replayGame
+                  ? replayGame.result
+                  : '*')
               }
             />
 
@@ -1761,7 +2117,7 @@ export const PlayPage: React.FC = () => {
                   <span>{t.play.flipBoard}</span>
                 </button>
 
-                {!gameOverResult && activeTab !== 'saved' && (
+                {!isCurrentGameOver && activeTab !== 'saved' && (
                   <>
                     <button
                       type="button"
@@ -1773,8 +2129,9 @@ export const PlayPage: React.FC = () => {
                     </button>
                     <button
                       type="button"
+                      disabled={activeTab === 'online' && onlineGame?.drawOfferFrom === onlineMyColor}
                       onClick={() => setConfirmModal('draw')}
-                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold whitespace-nowrap"
+                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold disabled:opacity-45 whitespace-nowrap"
                     >
                       <Handshake className="w-3.5 h-3.5 shrink-0" />
                       <span>{t.play.offerDraw}</span>
@@ -1790,6 +2147,55 @@ export const PlayPage: React.FC = () => {
                   >
                     {t.play.abortGame}
                   </button>
+                )}
+
+                {activeTab === 'online' &&
+                  onlineGame &&
+                  canAbortOnlineGame(onlineGame, playerIdentity.id) && (
+                    <button
+                      type="button"
+                      data-testid="online-abort-btn"
+                      onClick={() => void handleOnlineAbort()}
+                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-slate-600 text-xs font-semibold whitespace-nowrap"
+                    >
+                      {t.play.abortGame}
+                    </button>
+                  )}
+
+                {activeTab === 'online' && onlineGame && isCurrentGameOver && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="online-rematch-btn"
+                      disabled={onlineGame.rematchFrom === onlineMyColor}
+                      onClick={() => void handleOnlineRematch()}
+                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs disabled:opacity-55 whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {onlineGame.rematchFrom === onlineMyColor
+                          ? language === 'bn'
+                            ? 'রিম্যাচ পাঠানো হয়েছে…'
+                            : 'Rematch Sent…'
+                          : onlineGame.rematchFrom
+                          ? language === 'bn'
+                            ? 'রিম্যাচ গ্রহণ'
+                            : 'Accept Rematch'
+                          : language === 'bn'
+                          ? 'রিম্যাচ'
+                          : 'Rematch'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="online-back-lobby-btn"
+                      onClick={handleBackToOnlineLobby}
+                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold whitespace-nowrap"
+                    >
+                      <Globe className="w-3.5 h-3.5 shrink-0" />
+                      <span>{language === 'bn' ? 'অনলাইন লবি' : 'Online Lobby'}</span>
+                    </button>
+                  </>
                 )}
               </div>
 
@@ -1899,18 +2305,25 @@ export const PlayPage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => {
+            onClick={async () => {
               setConfirmModal(null);
               if (activeTab === 'lan') {
                 lanHook.resignLan();
               } else if (activeTab === 'online' && onlineGame) {
-                void fetch(`/api/online/games/${onlineGame.id}/resign`, {
-                  method: 'POST',
-                  headers: {
-                    'x-cb-player-id': playerIdentity.id,
-                    'x-cb-player-name': encodeURIComponent(playerIdentity.name),
-                  },
-                });
+                try {
+                  const res = await fetch(`/api/online/games/${onlineGame.id}/resign`, {
+                    method: 'POST',
+                    headers: {
+                      'x-cb-player-id': playerIdentity.id,
+                      'x-cb-player-name': encodeURIComponent(playerIdentity.name),
+                    },
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (res.ok && data.game) setOnlineGame(data.game);
+                  else if (!res.ok) setOnlineActionError(data.error || 'Could not resign');
+                } catch {
+                  setOnlineActionError('Network error');
+                }
               } else {
                 const winner: Exclude<GameResult, '*'> =
                   boardStatus.turn === 'w' ? '0-1' : '1-0';
@@ -1940,20 +2353,27 @@ export const PlayPage: React.FC = () => {
           </button>
           <button
             type="button"
-            onClick={() => {
+            onClick={async () => {
               setConfirmModal(null);
               if (activeTab === 'lan') {
                 lanHook.offerDrawLan();
               } else if (activeTab === 'online' && onlineGame) {
-                void fetch(`/api/online/games/${onlineGame.id}/draw`, {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'x-cb-player-id': playerIdentity.id,
-                    'x-cb-player-name': encodeURIComponent(playerIdentity.name),
-                  },
-                  body: JSON.stringify({ action: 'offer' }),
-                });
+                try {
+                  const res = await fetch(`/api/online/games/${onlineGame.id}/draw`, {
+                    method: 'POST',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'x-cb-player-id': playerIdentity.id,
+                      'x-cb-player-name': encodeURIComponent(playerIdentity.name),
+                    },
+                    body: JSON.stringify({ action: 'offer' }),
+                  });
+                  const data = await res.json().catch(() => ({}));
+                  if (res.ok && data.game) setOnlineGame(data.game);
+                  else if (!res.ok) setOnlineActionError(data.error || 'Could not offer draw');
+                } catch {
+                  setOnlineActionError('Network error');
+                }
               } else {
                 finalizeLocalOrComputerGame('1/2-1/2', 'draw_agreement');
               }
@@ -2104,11 +2524,17 @@ export const PlayPage: React.FC = () => {
 
       {/* Game Result Modal (with CB logo, Chess বাংলা, Created by Amranul Hoque Rana) */}
       <Modal
-        open={Boolean(gameOverResult)}
-        onClose={() => setGameOverResult(null)}
+        open={
+          Boolean(gameOverResult) ||
+          Boolean(onlineGameOver && onlineGame && dismissedOnlineResultId !== onlineGame.id)
+        }
+        onClose={() => {
+          if (gameOverResult) setGameOverResult(null);
+          if (onlineGame) setDismissedOnlineResultId(onlineGame.id);
+        }}
         title={t.play.resultTitle}
       >
-        {gameOverResult && (
+        {(gameOverResult || onlineGameOver) && (
           <div className="text-center space-y-4">
             <div className="flex flex-col items-center gap-1">
               <BrandMark size={42} />
@@ -2117,29 +2543,52 @@ export const PlayPage: React.FC = () => {
 
             <div>
               <div className="text-2xl font-extrabold font-mono text-white">
-                {gameOverResult.result}
+                {(gameOverResult ?? onlineGameOver)!.result}
               </div>
               <div className="text-sm font-semibold text-slate-300 mt-1">
-                {gameOverResult.reason}
+                {formatResultReasonLabel((gameOverResult ?? onlineGameOver)!.reason, language)}
               </div>
               <div className="text-xs text-slate-400 mt-1 tabular-nums">
-                {t.play.totalMoves}: {moves.length}
+                {t.play.totalMoves}: {activeTab === 'online' && onlineGame ? onlineGame.moves.length : moves.length}
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => startFreshGame()}
-                className="py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm"
-              >
-                {t.play.newGame}
-              </button>
+              {activeTab === 'online' && onlineGame ? (
+                <button
+                  type="button"
+                  disabled={onlineGame.rematchFrom === onlineMyColor}
+                  onClick={() => void handleOnlineRematch()}
+                  className="py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm disabled:opacity-55"
+                >
+                  {onlineGame.rematchFrom === onlineMyColor
+                    ? language === 'bn'
+                      ? 'রিম্যাচ পাঠানো হয়েছে…'
+                      : 'Rematch Sent…'
+                    : onlineGame.rematchFrom
+                    ? language === 'bn'
+                      ? 'রিম্যাচ গ্রহণ'
+                      : 'Accept Rematch'
+                    : language === 'bn'
+                    ? 'রিম্যাচ'
+                    : 'Rematch'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => startFreshGame()}
+                  className="py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm"
+                >
+                  {t.play.newGame}
+                </button>
+              )}
+
               {lastCompletedSummary && (
                 <button
                   type="button"
                   onClick={() => {
                     setGameOverResult(null);
+                    if (onlineGame) setDismissedOnlineResultId(onlineGame.id);
                     handleOpenReview(lastCompletedSummary);
                   }}
                   className="py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm"
@@ -2149,12 +2598,22 @@ export const PlayPage: React.FC = () => {
               )}
             </div>
 
-            <Link
-              to="/"
-              className="block text-xs font-semibold text-slate-400 hover:text-white pt-1"
-            >
-              {t.play.goToDashboard}
-            </Link>
+            {activeTab === 'online' ? (
+              <button
+                type="button"
+                onClick={handleBackToOnlineLobby}
+                className="block w-full text-xs font-semibold text-emerald-400 hover:text-emerald-300 pt-1"
+              >
+                {language === 'bn' ? 'অনলাইন লবিতে ফিরুন' : 'Back to Online Lobby'}
+              </button>
+            ) : (
+              <Link
+                to="/"
+                className="block text-xs font-semibold text-slate-400 hover:text-white pt-1"
+              >
+                {t.play.goToDashboard}
+              </Link>
+            )}
 
             <div className="pt-3 border-t border-slate-800 text-[11px] text-slate-500">
               Created by Amranul Hoque Rana

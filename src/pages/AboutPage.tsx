@@ -12,8 +12,8 @@ export const AboutPage: React.FC = () => {
       {/* Brand Intro */}
       <section className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-6 sm:p-8">
         <div className="flex flex-col sm:flex-row sm:items-center gap-5">
-          <div className="p-3 rounded-2xl bg-slate-900 border border-emerald-500/30 self-start">
-            <BrandMark size={56} />
+          <div className="self-start shrink-0">
+            <BrandMark size={68} />
           </div>
           <div>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">

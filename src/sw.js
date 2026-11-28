@@ -3,7 +3,7 @@
 // Precaches the compiled Vite app bundle, core game logic, board assets,
 // and Web Worker chess engine plus static shell routes.
 
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const CORE_CACHE = `chess-bangla-core-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `chess-bangla-runtime-${CACHE_VERSION}`;
 const FONTS_CACHE = `chess-bangla-fonts-${CACHE_VERSION}`;
@@ -24,7 +24,8 @@ const PRECACHE_URLS = Array.from(
     '/about',
     '/offline.html',
     '/manifest.webmanifest',
-    '/icon.svg',
+    '/app-icon.png',
+    '/favicon-32x32.png',
     '/pwa-192x192.png',
     '/pwa-512x512.png',
     '/pwa-maskable-512x512.png',

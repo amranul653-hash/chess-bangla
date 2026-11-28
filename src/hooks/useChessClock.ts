@@ -6,6 +6,7 @@ import {
   tickClock,
   type ChessClockState,
 } from '../lib/chess/clock';
+import type { CustomClockSpec } from '../lib/chess/customTimeControl';
 import type { PlayerColor, TimeControlId } from '../types/chess';
 
 export function useChessClock(
@@ -14,19 +15,23 @@ export function useChessClock(
     pauseOnHidden?: boolean;
     externalPaused?: boolean;
     onTimeout?: (loser: PlayerColor) => void;
+    customClock?: CustomClockSpec | null;
   }
 ) {
   const [clock, setClock] = useState<ChessClockState>(() =>
-    createInitialClockState(initialTimeControl)
+    createInitialClockState(initialTimeControl, options?.customClock)
   );
   const onTimeoutRef = useRef(options?.onTimeout);
   onTimeoutRef.current = options?.onTimeout;
   const firedTimeoutRef = useRef(false);
 
-  const resetClock = useCallback((tc: TimeControlId) => {
-    firedTimeoutRef.current = false;
-    setClock(createInitialClockState(tc));
-  }, []);
+  const resetClock = useCallback(
+    (tc: TimeControlId, customClock?: CustomClockSpec | null) => {
+      firedTimeoutRef.current = false;
+      setClock(createInitialClockState(tc, customClock));
+    },
+    []
+  );
 
   const restoreClock = useCallback((saved: ChessClockState) => {
     firedTimeoutRef.current = Boolean(saved.timedOutColor);
@@ -50,7 +55,7 @@ export function useChessClock(
         activeColor,
         paused,
         hasStarted: true,
-        running: !paused && prev.timeControlId !== 'unlimited',
+        running: !paused && (prev.timeControlId !== 'unlimited' || whiteMs !== null),
         lastTickAt: Date.now(),
       }));
     },
@@ -82,14 +87,19 @@ export function useChessClock(
 
   // Single 150ms interval while running
   useEffect(() => {
-    if (!clock.running || clock.paused || clock.timedOutColor || clock.timeControlId === 'unlimited') {
+    if (
+      !clock.running ||
+      clock.paused ||
+      clock.timedOutColor ||
+      (clock.timeControlId === 'unlimited' && clock.whiteMs === null)
+    ) {
       return;
     }
     const id = window.setInterval(() => {
       setClock((prev) => tickClock(prev, Date.now()));
     }, 150);
     return () => window.clearInterval(id);
-  }, [clock.running, clock.paused, clock.timedOutColor, clock.timeControlId]);
+  }, [clock.running, clock.paused, clock.timedOutColor, clock.timeControlId, clock.whiteMs]);
 
   useEffect(() => {
     if (clock.timedOutColor && !firedTimeoutRef.current) {

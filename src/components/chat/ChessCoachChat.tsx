@@ -92,7 +92,7 @@ const STARTER_PROMPTS = {
 };
 
 export const ChessCoachChat: React.FC = () => {
-  const { language } = useApp();
+  const { language, user } = useApp();
   const [open, setOpen] = useState(false);
   const [roleId, setRoleId] = useState<CoachRoleId>('general');
   const [input, setInput] = useState('');
@@ -172,6 +172,7 @@ export const ChessCoachChat: React.FC = () => {
           language,
           history: historyPayload,
           message: trimmed,
+          playerName: user.isGuest ? undefined : user.displayName,
         }),
       });
       const data = (await res.json()) as {
@@ -225,7 +226,7 @@ export const ChessCoachChat: React.FC = () => {
   };
 
   return (
-    <div className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-40">
+    <div className="fixed bottom-32 lg:bottom-6 right-4 sm:right-6 z-40">
       {!open ? (
         <button
           type="button"
@@ -242,7 +243,7 @@ export const ChessCoachChat: React.FC = () => {
           role="dialog"
           aria-label={language === 'bn' ? 'দাবার কোচ চ্যাট' : 'Chess Coach Chat'}
           data-testid="coach-chat-panel"
-          className="w-[calc(100vw-2rem)] sm:w-[400px] h-[min(580px,calc(100vh-7rem))] rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#10192B] text-slate-900 dark:text-slate-100 shadow-2xl flex flex-col overflow-hidden"
+          className="w-[calc(100vw-2rem)] sm:w-[400px] h-[min(520px,calc(100vh-10rem))] lg:h-[min(580px,calc(100vh-7rem))] rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#10192B] text-slate-900 dark:text-slate-100 shadow-2xl flex flex-col overflow-hidden"
         >
           {/* Header */}
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] flex items-center justify-between gap-2">
@@ -339,7 +340,14 @@ export const ChessCoachChat: React.FC = () => {
           >
             {messages.length === 0 ? (
               <div className="space-y-3 py-2">
-                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] text-xs text-slate-600 dark:text-slate-300">
+                <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {!user.isGuest ? (
+                    <div className="font-bold text-emerald-600 dark:text-emerald-400 mb-1">
+                      {language === 'bn'
+                        ? `স্বাগতম, ${user.displayName}!`
+                        : `Welcome, ${user.displayName}!`}
+                    </div>
+                  ) : null}
                   {language === 'bn'
                     ? 'দাবার নিয়ম, ওপেনিং, ট্যাকটিক বা এন্ডগেম নিয়ে যেকোনো প্রশ্ন করুন—আমি বাংলা ও ইংরেজি উভয় ভাষায় সাহায্য করব।'
                     : 'Ask anything about chess rules, openings, tactics, or endgames. Conversation history stays active across pages.'}

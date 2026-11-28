@@ -1,4 +1,5 @@
 import type { PlayerColor, TimeControlConfig, TimeControlId } from '../../types/chess';
+import { normalizeCustomClock, type CustomClockSpec } from './customTimeControl';
 
 export const TIME_CONTROLS: Record<TimeControlId, TimeControlConfig> = {
   '10m': {
@@ -47,6 +48,7 @@ export interface ChessClockState {
   timeControlId: TimeControlId;
   whiteMs: number | null;
   blackMs: number | null;
+  incrementMsOverride?: number;
   activeColor: PlayerColor;
   running: boolean;
   paused: boolean;
@@ -55,8 +57,27 @@ export interface ChessClockState {
   lastTickAt: number | null;
 }
 
-export function createInitialClockState(timeControlId: TimeControlId): ChessClockState {
+export function createInitialClockState(
+  timeControlId: TimeControlId,
+  customClock?: CustomClockSpec | null
+): ChessClockState {
   const tc = TIME_CONTROLS[timeControlId] ?? TIME_CONTROLS['10m'];
+  if (customClock) {
+    const normalized = normalizeCustomClock(customClock.minutes, customClock.incrementSec);
+    const initialMs = normalized.minutes * 60 * 1000;
+    return {
+      timeControlId: tc.id,
+      whiteMs: initialMs,
+      blackMs: initialMs,
+      incrementMsOverride: normalized.incrementSec * 1000,
+      activeColor: 'w',
+      running: false,
+      paused: false,
+      hasStarted: false,
+      timedOutColor: null,
+      lastTickAt: null,
+    };
+  }
   return {
     timeControlId: tc.id,
     whiteMs: tc.initialMs,
@@ -71,7 +92,12 @@ export function createInitialClockState(timeControlId: TimeControlId): ChessCloc
 }
 
 export function tickClock(state: ChessClockState, nowMs: number): ChessClockState {
-  if (!state.running || state.paused || state.timedOutColor || state.timeControlId === 'unlimited') {
+  if (
+    !state.running ||
+    state.paused ||
+    state.timedOutColor ||
+    (state.timeControlId === 'unlimited' && state.whiteMs === null)
+  ) {
     return state;
   }
   if (state.lastTickAt === null) {
@@ -124,7 +150,7 @@ export function applyMoveToClock(
   const tc = TIME_CONTROLS[settled.timeControlId];
   const nextTurn: PlayerColor = moverColor === 'w' ? 'b' : 'w';
 
-  if (settled.timeControlId === 'unlimited') {
+  if (settled.timeControlId === 'unlimited' && settled.whiteMs === null) {
     return {
       ...settled,
       activeColor: nextTurn,
@@ -136,7 +162,8 @@ export function applyMoveToClock(
 
   // Clock begins running after White's first move (plyCount >= 1)
   const shouldRun = plyCount >= 1;
-  const inc = settled.hasStarted ? tc.incrementMs : 0;
+  const incrementMs = settled.incrementMsOverride ?? tc.incrementMs;
+  const inc = settled.hasStarted ? incrementMs : 0;
 
   let whiteMs = settled.whiteMs;
   let blackMs = settled.blackMs;

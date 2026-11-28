@@ -17,12 +17,15 @@ import {
   createSystemChatMessage,
   type MatchChatMessage,
 } from '../chat/matchChat';
+import { computeLiveOnlineClocks } from '../online/onlineMatchHelpers';
 
 export interface ServerUser {
   id: string;
   email: string;
   username: string;
   displayName: string;
+  photoURL?: string;
+  authProvider?: 'local' | 'google';
   passwordHash: string;
   role: 'user' | 'admin';
   isSuspended: boolean;
@@ -123,6 +126,8 @@ export const processedStripeEvents = new Set<string>();
 export const auditLogs: AuditLogEntry[] = [];
 export const reportsList: ReportEntry[] = [];
 export const gameSubscribers = new Map<string, Set<(game: OnlineGameRoom) => void>>();
+export const lobbySubscribers = new Set<() => void>();
+export const inviteSubscribers = new Map<string, Set<(game: OnlineGameRoom) => void>>();
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -166,6 +171,79 @@ export function broadcastGameUpdate(game: OnlineGameRoom): void {
       cb(game);
     } catch {
       // ignore closed stream
+    }
+  }
+}
+
+export function broadcastLobbyUpdate(): void {
+  for (const cb of lobbySubscribers) {
+    try {
+      cb();
+    } catch {
+      // ignore closed stream
+    }
+  }
+}
+
+export function broadcastInviteAccepted(code: string, game: OnlineGameRoom): void {
+  const subs = inviteSubscribers.get(code.toUpperCase());
+  if (!subs) return;
+  for (const cb of subs) {
+    try {
+      cb(game);
+    } catch {
+      // ignore closed socket
+    }
+  }
+}
+
+export function getPublicLobbySnapshot() {
+  const now = Date.now();
+  // Expire stale queue entries (> 15 min) and expired invites
+  for (const [uid, entry] of matchmakingQueue.entries()) {
+    if (now - entry.joinedAt > 15 * 60 * 1000) {
+      matchmakingQueue.delete(uid);
+    }
+  }
+  for (const inv of privateInvites.values()) {
+    if (inv.status === 'pending' && now > inv.expiresAt) {
+      inv.status = 'expired';
+    }
+  }
+
+  let activeGamesCount = 0;
+  for (const g of onlineGames.values()) {
+    if (g.status === 'active') activeGamesCount += 1;
+  }
+
+  return {
+    activeGamesCount,
+    waitingPlayers: Array.from(matchmakingQueue.values())
+      .sort((a, b) => b.joinedAt - a.joinedAt)
+      .map((entry) => ({
+        userId: entry.userId,
+        displayName: entry.displayName,
+        rating: entry.rating,
+        timeControlId: entry.timeControlId,
+        rated: entry.rated,
+        joinedAt: entry.joinedAt,
+      })),
+  };
+}
+
+export function sweepExpiredOnlineClocks(nowMs: number = Date.now()): void {
+  for (const game of onlineGames.values()) {
+    if (game.status !== 'active' || game.moves.length < 1) continue;
+    const { timedOutColor } = computeLiveOnlineClocks(game, nowMs);
+    if (timedOutColor) {
+      if (timedOutColor === 'w') {
+        game.whiteMs = 0;
+        finalizeOnlineGame(game, '0-1', 'timeout');
+      } else {
+        game.blackMs = 0;
+        finalizeOnlineGame(game, '1-0', 'timeout');
+      }
+      broadcastLobbyUpdate();
     }
   }
 }
@@ -258,6 +336,8 @@ export function sanitizeUserForClient(u: ServerUser) {
     username: u.username,
     displayName: u.displayName,
     email: u.email,
+    photoURL: u.photoURL,
+    authProvider: u.authProvider ?? 'local',
     role: u.role,
     isSuspended: u.isSuspended,
     isPublic: u.isPublic,

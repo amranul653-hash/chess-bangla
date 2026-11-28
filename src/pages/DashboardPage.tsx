@@ -8,6 +8,7 @@ import {
   Crown,
   Flame,
   Gamepad2,
+  Globe,
   Puzzle,
   Sparkles,
   Trophy,
@@ -19,6 +20,8 @@ import { PUZZLES_DATA } from '../data/puzzles';
 import { getDailyPuzzleIndex } from '../lib/chess/puzzles';
 import { getLevelForXp } from '../config/xp';
 import { formatResultReasonLabel, listOfflineMatches } from '../lib/storage/offlineMatchStorage';
+import { resolveGreetingName } from '../lib/auth/userProfileHelpers';
+import { UserAvatar } from '../components/ui/GoogleBrandIcon';
 
 export const DashboardPage: React.FC = () => {
   const { t, language, progress, settings, user } = useApp();
@@ -39,7 +42,7 @@ export const DashboardPage: React.FC = () => {
   const dailyPuzzle = dailyEligible[getDailyPuzzleIndex(dailyEligible.length)] ?? PUZZLES_DATA[0];
   const levelInfo = getLevelForXp(progress.xp);
 
-  const playerName = user.isGuest ? t.guestPlayer : user.displayName;
+  const playerName = resolveGreetingName(user, t.guestPlayer);
 
   return (
     <div className="space-y-6">
@@ -47,10 +50,24 @@ export const DashboardPage: React.FC = () => {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <section className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B] p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
           <div className="space-y-2 max-w-lg">
-            <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-              {t.brandName} · {language === 'bn' ? levelInfo.current.titleBn : levelInfo.current.titleEn}
+            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+              {!user.isGuest && (
+                <UserAvatar
+                  photoURL={user.photoURL}
+                  displayName={user.displayName}
+                  isGuest={false}
+                  sizeClass="w-6 h-6"
+                  roundedClass="rounded-full"
+                />
+              )}
+              <span>
+                {t.brandName} · {language === 'bn' ? levelInfo.current.titleBn : levelInfo.current.titleEn}
+              </span>
             </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-balance">
+            <h2
+              data-testid="dashboard-welcome-heading"
+              className="text-2xl sm:text-3xl font-extrabold tracking-tight text-balance"
+            >
               {t.dashboard.welcomePrefix}, {playerName}
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
@@ -65,6 +82,14 @@ export const DashboardPage: React.FC = () => {
               >
                 <Gamepad2 className="w-4 h-4" />
                 <span>{t.dashboard.localGame}</span>
+              </Link>
+              <Link
+                to="/play?mode=online"
+                data-testid="dashboard-online-play-btn"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-cyan-500/45 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 text-sm font-bold transition-colors"
+              >
+                <Globe className="w-4 h-4" />
+                <span>{language === 'bn' ? 'অনলাইন ১ বনাম ১' : 'Online 1v1'}</span>
               </Link>
               <Link
                 to="/play?mode=lan"
@@ -205,6 +230,25 @@ export const DashboardPage: React.FC = () => {
         <section className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B] p-6 space-y-4">
           <h2 className="text-lg font-bold">{t.dashboard.quickPlayTitle}</h2>
           <div className="grid grid-cols-2 gap-3">
+            <Link
+              to="/play?mode=online"
+              className="p-3.5 rounded-xl border border-cyan-500/30 bg-cyan-500/5 hover:border-cyan-400 transition-colors flex flex-col gap-1 col-span-2"
+            >
+              <div className="flex items-center justify-between">
+                <Globe className="w-4 h-4 text-cyan-400" />
+                <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-400">
+                  {language === 'bn' ? 'লাইভ' : 'Live'}
+                </span>
+              </div>
+              <span className="text-sm font-bold">
+                {language === 'bn' ? 'অনলাইন ১ বনাম ১' : 'Online 1v1'}
+              </span>
+              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                {language === 'bn'
+                  ? 'কুইক ম্যাচ, ওপেন চ্যালেঞ্জ ও প্রাইভেট রুম লিংক'
+                  : 'Quick Match, Open Challenges & Private Room Link'}
+              </span>
+            </Link>
             <Link
               to="/play?mode=local&tc=10m"
               className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] hover:border-emerald-500/50 transition-colors flex flex-col gap-1"

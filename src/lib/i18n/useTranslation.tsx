@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import type { AppSettings, Language, PlanTier, PlayerProgressState } from '../../types/chess';
 import {
   DEFAULT_SETTINGS,
@@ -7,6 +7,15 @@ import {
 } from '../repositories/localRepositories';
 import { DICTIONARIES, type TranslationDictionary } from './dictionaries';
 import type { CurrentUser } from '../repositories/interfaces';
+import {
+  auth,
+  onAuthStateChanged,
+  signInWithGooglePopup,
+  signOutFromFirebase,
+  syncGoogleProfileToFirestore,
+  type FirebaseUser,
+} from '../firebase/client';
+import { buildOptimisticGoogleUser } from '../auth/userProfileHelpers';
 
 interface AppContextValue {
   settings: AppSettings;
@@ -19,6 +28,11 @@ interface AppContextValue {
   resetLocalData: () => void;
   user: CurrentUser;
   refreshSessionUser: () => Promise<void>;
+  signInWithGoogle: () => Promise<boolean>;
+  signOutUser: () => Promise<void>;
+  authBusy: boolean;
+  authError: string | null;
+  clearAuthError: () => void;
   effectivePlan: PlanTier;
 }
 
@@ -40,8 +54,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localProgressRepository.getProgress()
   );
   const [user, setUser] = useState<CurrentUser>(GUEST_USER);
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
-  const refreshSessionUser = async () => {
+  const exchangeFirebaseTokenWithServer = useCallback(async (fbUser: FirebaseUser) => {
+    const optimistic = buildOptimisticGoogleUser(fbUser);
+    setUser((prev) =>
+      !prev.isGuest && prev.id === fbUser.uid
+        ? {
+            ...prev,
+            displayName: optimistic.displayName,
+            photoURL: optimistic.photoURL ?? prev.photoURL,
+            email: optimistic.email ?? prev.email,
+            authProvider: 'google',
+          }
+        : optimistic
+    );
+
+    try {
+      const idToken = await fbUser.getIdToken();
+      const res = await fetch('/api/auth/firebase', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { user?: CurrentUser };
+        if (data.user) {
+          setUser(data.user);
+        }
+      }
+    } catch {
+      // Keep optimistic Firebase profile if backend sync temporarily fails
+    }
+
+    // Sync non-PII public profile and owner-isolated PII to Firestore
+    syncGoogleProfileToFirestore(fbUser).catch(() => {
+      // Structured FirestoreErrorInfo is logged inside handleFirestoreError
+    });
+  }, []);
+
+  const refreshSessionUser = useCallback(async () => {
+    const fbUser = auth.currentUser;
+    if (fbUser) {
+      await exchangeFirebaseTokenWithServer(fbUser);
+      return;
+    }
+
     try {
       const res = await fetch('/api/auth/me');
       if (res.ok) {
@@ -55,11 +114,64 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Offline or unconfigured: continue smoothly as Guest Player
     }
     setUser(GUEST_USER);
-  };
+  }, [exchangeFirebaseTokenWithServer]);
 
   useEffect(() => {
-    void refreshSessionUser();
-  }, []);
+    const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
+      if (fbUser) {
+        void exchangeFirebaseTokenWithServer(fbUser);
+      } else {
+        void refreshSessionUser();
+      }
+    });
+    return () => unsubscribe();
+  }, [exchangeFirebaseTokenWithServer, refreshSessionUser]);
+
+  const signInWithGoogle = async (): Promise<boolean> => {
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      const fbUser = await signInWithGooglePopup();
+      await exchangeFirebaseTokenWithServer(fbUser);
+      return true;
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        return false;
+      }
+      if (code === 'auth/popup-blocked') {
+        setAuthError(
+          settings.language === 'bn'
+            ? 'ব্রাউজার পপআপ ব্লক করেছে। অনুগ্রহ করে পপআপ অনুমতি দিয়ে আবার চেষ্টা করুন।'
+            : 'Browser blocked the sign-in popup. Please allow popups and try again.'
+        );
+      } else {
+        setAuthError(
+          settings.language === 'bn'
+            ? 'Google সাইন ইন সম্পন্ন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।'
+            : 'Could not complete Google Sign-In. Please try again.'
+        );
+      }
+      return false;
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const signOutUser = async () => {
+    setAuthBusy(true);
+    setAuthError(null);
+    try {
+      await signOutFromFirebase().catch(() => {});
+      await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+      setUser(GUEST_USER);
+    } finally {
+      setAuthBusy(false);
+    }
+  };
 
   useEffect(() => {
     localUserRepository.saveSettings(settings);
@@ -111,6 +223,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resetLocalData,
         user,
         refreshSessionUser,
+        signInWithGoogle,
+        signOutUser,
+        authBusy,
+        authError,
+        clearAuthError: () => setAuthError(null),
         effectivePlan,
       }}
     >

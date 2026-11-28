@@ -42,8 +42,8 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
         transition={{ duration: 0.35, ease: 'easeOut' }}
         className="relative z-10 flex flex-col items-center text-center max-w-md"
       >
-        <div className="p-4 rounded-2xl bg-[#0F1B30] border border-emerald-500/30 shadow-2xl mb-6">
-          <BrandMark size={68} />
+        <div className="mb-6">
+          <BrandMark size={88} className="shadow-2xl ring-amber-400/35" />
         </div>
 
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">

@@ -15,6 +15,8 @@ export interface CurrentUser {
   displayName: string;
   username: string;
   email?: string;
+  photoURL?: string;
+  authProvider?: 'local' | 'google';
   role: 'user' | 'admin';
   plan: PlanTier;
   subscriptionStatus: SubscriptionStatus;

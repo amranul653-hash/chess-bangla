@@ -15,7 +15,10 @@ const BOARD_PALETTES: Record<
   {
     light: string;
     dark: string;
+    lightClass: string;
+    darkClass: string;
     bezel: string;
+    casingClass: string;
     slabGradient: string;
     border: string;
     textureClass: string;
@@ -23,32 +26,41 @@ const BOARD_PALETTES: Record<
   }
 > = {
   classic: {
-    light: '#E2C39B',
-    dark: '#6E4120',
+    light: '#EDD8B6',
+    dark: '#6A3C1D',
+    lightClass: 'cb-square-maple-classic',
+    darkClass: 'cb-square-walnut-classic',
     bezel: 'cb-wood-frame-classic',
+    casingClass: 'cb-wood-casing-classic',
     slabGradient:
-      'linear-gradient(180deg, #523018 0%, #371E0D 45%, #241206 82%, #170B03 100%)',
-    border: 'border-[#543218]/90',
+      'linear-gradient(180deg, #6A3E1F 0%, #482711 38%, #2E1708 78%, #1C0D04 100%)',
+    border: 'border-[#3E220E]',
     textureClass: 'cb-board-texture-classic',
-    frameCoordText: 'text-[#281509]/90',
+    frameCoordText: 'text-[#281408]/95',
   },
   emerald: {
     light: '#E8ECE3',
     dark: '#226B52',
+    lightClass: 'shadow-[inset_0_0_0_1px_rgba(6,44,32,0.18)]',
+    darkClass: 'shadow-[inset_0_0_0_1px_rgba(4,24,18,0.42)]',
     bezel: 'bg-gradient-to-br from-[#1A4336] via-[#112C24] to-[#0B1E18]',
-    slabGradient: 'linear-gradient(180deg, #133128 0%, #0B1F19 60%, #05110D 100%)',
-    border: 'border-emerald-900/70',
+    casingClass: 'bg-gradient-to-b from-[#16382D] to-[#081712]',
+    slabGradient: 'linear-gradient(180deg, #163A2F 0%, #0D241D 58%, #06130F 100%)',
+    border: 'border-emerald-950/90',
     textureClass: 'cb-board-texture-emerald',
-    frameCoordText: 'text-emerald-100/75',
+    frameCoordText: 'text-emerald-100/80',
   },
   midnight: {
     light: '#CBD5E1',
     dark: '#2C3E57',
+    lightClass: 'shadow-[inset_0_0_0_1px_rgba(15,23,42,0.2)]',
+    darkClass: 'shadow-[inset_0_0_0_1px_rgba(2,6,23,0.45)]',
     bezel: 'bg-gradient-to-br from-[#334155] via-[#1E293B] to-[#0F172A]',
-    slabGradient: 'linear-gradient(180deg, #1E293B 0%, #0F172A 60%, #060B16 100%)',
-    border: 'border-slate-700/80',
+    casingClass: 'bg-gradient-to-b from-[#253247] to-[#0A101D]',
+    slabGradient: 'linear-gradient(180deg, #243247 0%, #111A2B 58%, #060B16 100%)',
+    border: 'border-slate-900',
     textureClass: 'cb-board-texture-midnight',
-    frameCoordText: 'text-slate-200/75',
+    frameCoordText: 'text-slate-200/80',
   },
 };
 
@@ -455,314 +467,346 @@ export const ArenaChessBoard: React.FC<ArenaChessBoardProps> = ({
   const orderedFiles = orientation === 'w' ? FILES : [...FILES].reverse();
 
   return (
-    <div className={`w-full max-w-[490px] ${perspective3d ? 'cb-board-3d-stage' : ''}`}>
-      <div className={perspective3d ? 'cb-board-3d-plane' : ''}>
-        {/* Outer Natural Wood Frame with Sharp Physical Corners */}
+    <div className={`w-full max-w-[504px] relative ${perspective3d ? 'cb-board-3d-stage' : ''}`}>
+      {/* Elevated Tabletop Ambient & Directional Cast Shadow Underneath 3D Board */}
+      {perspective3d && (
         <div
-          className={`relative border ${palette.border} ${palette.bezel} ${
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-3 top-6 -bottom-4 rounded-2xl bg-black/75 blur-xl translate-x-2 translate-y-2"
+        />
+      )}
+
+      <div className={perspective3d ? 'cb-board-3d-plane relative' : 'relative'}>
+        {/* Outer Physical Wood Thickness Casing (Visible Side & Top Bevels) */}
+        <div
+          data-testid="board-3d-casing"
+          className={`relative ${
             perspective3d
-              ? 'rounded-t-[3px] shadow-[inset_0_1px_0_rgba(255,244,224,0.35),0_-4px_18px_rgba(0,0,0,0.45)]'
-              : 'rounded-lg shadow-[0_18px_40px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.16)]'
-          } ${showCoordinates ? 'pt-2 sm:pt-2.5 px-0.5 pb-0' : 'p-2 sm:p-2.5'}`}
+              ? `p-[6px] sm:p-[8px] pb-0 rounded-t-[6px] border-t border-x ${palette.border} ${palette.casingClass} shadow-[inset_0_1px_0_rgba(255,232,198,0.34),0_8px_22px_rgba(0,0,0,0.68)]`
+              : ''
+          }`}
         >
-          <div className="flex items-stretch">
-            {/* Left Frame Ranks (8-1) */}
-            {showCoordinates && (
+          {/* Left & Right Beveled Wood Thickness Strips (Visibly angled walls) */}
+          {perspective3d && (
+            <>
               <div
                 aria-hidden="true"
-                data-testid="board-coords-ranks"
-                className="w-3.5 sm:w-4.5 grid grid-rows-8 shrink-0 select-none"
+                data-testid="board-side-thickness-left"
+                className={`pointer-events-none absolute top-0 bottom-0 left-0 w-[6px] sm:w-[8px] rounded-tl-[6px] border-r border-black/45 ${
+                  boardTheme === 'classic' ? 'cb-wood-side-left' : 'bg-black/30'
+                }`}
+              />
+              <div
+                aria-hidden="true"
+                data-testid="board-side-thickness-right"
+                className={`pointer-events-none absolute top-0 bottom-0 right-0 w-[6px] sm:w-[8px] rounded-tr-[6px] border-l border-black/55 ${
+                  boardTheme === 'classic' ? 'cb-wood-side-right' : 'bg-black/45'
+                }`}
+              />
+            </>
+          )}
+
+          {/* Inner Natural Wood Frame with Coordinates */}
+          <div
+            className={`relative border ${palette.border} ${palette.bezel} ${
+              perspective3d
+                ? 'rounded-t-[3px] shadow-[inset_0_1px_0_rgba(255,244,224,0.48),inset_0_-1px_0_rgba(40,18,6,0.45)]'
+                : 'rounded-lg shadow-[0_18px_40px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.16)]'
+            } ${showCoordinates ? 'pt-2 sm:pt-2.5 px-0.5 pb-0' : 'p-2 sm:p-2.5'}`}
+          >
+            <div className="flex items-stretch">
+              {/* Left Frame Ranks (8-1) */}
+              {showCoordinates && (
+                <div
+                  aria-hidden="true"
+                  data-testid="board-coords-ranks"
+                  className="w-3.5 sm:w-4.5 grid grid-rows-8 shrink-0 select-none"
+                >
+                  {orderedRanks.map((rank) => (
+                    <span
+                      key={rank}
+                      className={`flex items-center justify-center text-[8px] sm:text-[9px] font-bold leading-none ${palette.frameCoordText}`}
+                    >
+                      {rank}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Inner Pinstriped 8x8 Playable Board (overflow-visible so rank-8 crowns never clip) */}
+              <div
+                ref={boardRef}
+                data-testid="arena-chessboard"
+                data-board-theme={boardTheme}
+                data-perspective-3d={perspective3d ? 'true' : 'false'}
+                role="grid"
+                aria-label={ariaLabel}
+                className={`relative flex-1 aspect-square select-none overflow-visible ring-2 ring-[#241206] shadow-[0_0_0_1px_rgba(255,232,196,0.28),inset_0_1px_4px_rgba(0,0,0,0.65)] ${
+                  interactive ? 'touch-none' : ''
+                }`}
               >
-                {orderedRanks.map((rank) => (
-                  <span
-                    key={rank}
-                    className={`flex items-center justify-center text-[8px] sm:text-[9px] font-bold leading-none ${palette.frameCoordText}`}
-                  >
-                    {rank}
-                  </span>
-                ))}
-              </div>
-            )}
+                {/* Clipped 8x8 Square Grid & Wood-Grain Surface */}
+                <div className="relative w-full h-full overflow-hidden">
+                  <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
+                    {orderedRanks.map((rank) =>
+                      orderedFiles.map((file) => {
+                        const square = `${file}${rank}` as Square;
+                        const fileNum = FILES.indexOf(file);
+                        const rankNum = RANKS.indexOf(rank);
+                        const isLight = (fileNum + rankNum) % 2 === 0;
+                        const isSelected = selectedSquare === square;
+                        const isLastFrom = lastMove?.from === square;
+                        const isLastTo = lastMove?.to === square;
+                        const isHint =
+                          hintSquares?.from === square || hintSquares?.to === square;
+                        const isCheckedKing = status.checkedKingSquare === square;
+                        const legal = legalMap.get(square);
 
-            {/* Inner Pinstriped 8x8 Playable Board */}
-            <div
-              ref={boardRef}
-              data-testid="arena-chessboard"
-              data-board-theme={boardTheme}
-              data-perspective-3d={perspective3d ? 'true' : 'false'}
-              role="grid"
-              aria-label={ariaLabel}
-              className={`relative flex-1 aspect-square select-none overflow-hidden ring-1 ring-[#1a0d05] shadow-[inset_0_1px_4px_rgba(0,0,0,0.55)] ${
-                interactive ? 'touch-none' : ''
-              }`}
-            >
-              {/* 8x8 Square Grid */}
-              <div className="grid grid-cols-8 grid-rows-8 w-full h-full">
-                {orderedRanks.map((rank) =>
-                  orderedFiles.map((file) => {
-                    const square = `${file}${rank}` as Square;
-                    const fileNum = FILES.indexOf(file);
-                    const rankNum = RANKS.indexOf(rank);
-                    const isLight = (fileNum + rankNum) % 2 === 0;
-                    const isSelected = selectedSquare === square;
-                    const isLastFrom = lastMove?.from === square;
-                    const isLastTo = lastMove?.to === square;
-                    const isHint =
-                      hintSquares?.from === square || hintSquares?.to === square;
-                    const isCheckedKing = status.checkedKingSquare === square;
-                    const legal = legalMap.get(square);
+                        const isDragTarget = Boolean(
+                          dragState && legal && dragState.hoveredSquare === square
+                        );
 
-                    const isDragTarget = Boolean(
-                      dragState && legal && dragState.hoveredSquare === square
+                        const bg = isLight ? palette.light : palette.dark;
+                        const squareClass = isLight ? palette.lightClass : palette.darkClass;
+
+                        return (
+                          <button
+                            key={square}
+                            type="button"
+                            data-square={square}
+                            aria-label={`Square ${square}${
+                              legal ? (legal.isCapture ? ' capturable' : ' legal move') : ''
+                            }`}
+                            onPointerDown={(e) => handleSquarePointerDown(e, square)}
+                            onClick={() => handleSquareClick(square)}
+                            style={{ backgroundColor: bg }}
+                            className={`relative w-full h-full flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-300 transition-colors duration-150 ${squareClass} ${
+                              isCheckedKing ? 'cb-check-square' : ''
+                            }`}
+                          >
+                            {(isLastFrom || isLastTo) && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute inset-0 bg-amber-400/34 pointer-events-none"
+                              />
+                            )}
+
+                            {isHint && (
+                              <span
+                                aria-hidden="true"
+                                data-testid={`hint-square-${square}`}
+                                className="absolute inset-0 bg-sky-400/28 ring-2 ring-inset ring-sky-300/90 pointer-events-none z-10"
+                              />
+                            )}
+
+                            {isDragTarget && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute inset-0 bg-emerald-400/30 ring-2 ring-inset ring-emerald-300 pointer-events-none z-10"
+                              />
+                            )}
+
+                            {isSelected && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute inset-0 bg-amber-300/36 ring-2 ring-inset ring-amber-200/95 shadow-[inset_0_0_14px_rgba(251,191,36,0.48)] pointer-events-none"
+                              />
+                            )}
+
+                            {showLegalDots && legal && !legal.isCapture && (
+                              <span
+                                aria-hidden="true"
+                                data-testid={`legal-dot-${square}`}
+                                className={`relative z-20 w-[28%] h-[28%] rounded-full cb-legal-dot pointer-events-none transition-transform duration-150 ${
+                                  isDragTarget ? 'scale-125' : 'scale-100'
+                                }`}
+                              />
+                            )}
+
+                            {showLegalDots && legal && legal.isCapture && (
+                              <span
+                                aria-hidden="true"
+                                data-testid={`capture-ring-${square}`}
+                                className={`absolute inset-[6%] z-20 rounded-full border-[3.5px] border-rose-500/90 ring-2 ring-amber-300/70 cb-capture-ring pointer-events-none transition-transform duration-150 ${
+                                  isDragTarget ? 'scale-105' : 'scale-100'
+                                }`}
+                              />
+                            )}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Overhead-Left Directional Studio Lighting Sheen */}
+                  <div
+                    aria-hidden="true"
+                    className={`absolute inset-0 pointer-events-none z-[5] ${palette.textureClass}`}
+                  />
+                </div>
+
+                {/* Captured Piece Ghosts */}
+                <AnimatePresence>
+                  {capturedGhosts.map((ghost) => {
+                    const { col, row } = squareToGrid(ghost.square, orientation);
+                    return (
+                      <motion.div
+                        key={ghost.id}
+                        initial={{ opacity: 0.9, scale: 1 }}
+                        animate={{ opacity: 0, scale: 0.45 }}
+                        exit={{ opacity: 0 }}
+                        transition={{ duration: 0.22, ease: 'easeOut' }}
+                        style={{
+                          left: `${col * 12.5}%`,
+                          top: `${row * 12.5}%`,
+                          width: '12.5%',
+                          height: '12.5%',
+                        }}
+                        className="absolute z-10 flex items-center justify-center pointer-events-none"
+                      >
+                        <ChessPieceSvg
+                          type={ghost.type}
+                          color={ghost.color}
+                          theme={pieceTheme}
+                          className={`w-[92%] h-[92%] ${perspective3d ? 'cb-piece-3d-upright' : ''}`}
+                        />
+                      </motion.div>
                     );
+                  })}
+                </AnimatePresence>
 
-                    const bg = isLight ? palette.light : palette.dark;
+                {/* Animated 3D Pieces (Unclipped Vertical Relief) */}
+                <div className="absolute inset-0 pointer-events-none z-10">
+                  {pieces.map((p) => {
+                    const { col, row } = squareToGrid(p.square, orientation);
+                    const isMoving = movingSquares.has(p.square);
+                    const isBeingDragged = dragState?.from === p.square;
+                    const isDragSnapped = dragDropSnapSquareRef.current === p.square;
+                    const isSelectedPiece = selectedSquare === p.square && !isBeingDragged;
 
                     return (
-                      <button
-                        key={square}
-                        type="button"
-                        data-square={square}
-                        aria-label={`Square ${square}${
-                          legal ? (legal.isCapture ? ' capturable' : ' legal move') : ''
-                        }`}
-                        onPointerDown={(e) => handleSquarePointerDown(e, square)}
-                        onClick={() => handleSquareClick(square)}
-                        style={{ backgroundColor: bg }}
-                        className={`relative w-full h-full flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-300 transition-colors duration-150 ${
-                          isCheckedKing ? 'cb-check-square' : ''
+                      <motion.div
+                        key={p.id}
+                        animate={{
+                          left: `${col * 12.5}%`,
+                          top: `${row * 12.5}%`,
+                          opacity: isBeingDragged ? 0.2 : 1,
+                        }}
+                        transition={{
+                          duration: isDragSnapped ? 0.045 : 0.21,
+                          ease: [0.16, 1, 0.3, 1],
+                        }}
+                        style={{
+                          width: '12.5%',
+                          height: '12.5%',
+                        }}
+                        className={`absolute flex items-center justify-center ${
+                          isMoving || isSelectedPiece ? 'z-30' : 'z-10'
                         }`}
                       >
-                        <span
-                          aria-hidden="true"
-                          className={`absolute inset-0 pointer-events-none ${
-                            isLight
-                              ? 'shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
-                              : 'shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                        <motion.div
+                          key={isMoving ? `bounce-${p.id}-${p.square}-${fen}` : `rest-${p.id}`}
+                          initial={false}
+                          animate={
+                            isMoving
+                              ? {
+                                  scale: isDragSnapped
+                                    ? [1.14, 0.95, 1.02, 1]
+                                    : [1, 1.14, 0.95, 1.02, 1],
+                                  y: isDragSnapped ? [-5, 1.5, 0] : [0, -9, 1.5, 0],
+                                }
+                              : isSelectedPiece
+                              ? { scale: 1.09, y: -5 }
+                              : { scale: 1, y: 0 }
+                          }
+                          transition={{
+                            duration: isMoving ? (isDragSnapped ? 0.22 : 0.28) : 0.16,
+                            ease: 'easeOut',
+                          }}
+                          className={`w-[92%] h-[92%] flex items-center justify-center ${
+                            perspective3d ? 'cb-piece-3d-upright' : ''
+                          } ${
+                            isMoving || isSelectedPiece
+                              ? 'drop-shadow-[6px_14px_10px_rgba(0,0,0,0.62)]'
+                              : ''
                           }`}
-                        />
-
-                        {(isLastFrom || isLastTo) && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute inset-0 bg-amber-400/32 pointer-events-none"
+                        >
+                          <ChessPieceSvg
+                            type={p.type}
+                            color={p.color}
+                            theme={pieceTheme}
+                            className="w-full h-full"
                           />
-                        )}
-
-                        {isHint && (
-                          <span
-                            aria-hidden="true"
-                            data-testid={`hint-square-${square}`}
-                            className="absolute inset-0 bg-sky-400/28 ring-2 ring-inset ring-sky-300/90 pointer-events-none z-10"
-                          />
-                        )}
-
-                        {isDragTarget && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute inset-0 bg-emerald-400/30 ring-2 ring-inset ring-emerald-300 pointer-events-none z-10"
-                          />
-                        )}
-
-                        {isSelected && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute inset-0 bg-amber-300/34 ring-2 ring-inset ring-amber-200/95 shadow-[inset_0_0_14px_rgba(251,191,36,0.45)] pointer-events-none"
-                          />
-                        )}
-
-                        {showLegalDots && legal && !legal.isCapture && (
-                          <span
-                            aria-hidden="true"
-                            data-testid={`legal-dot-${square}`}
-                            className={`relative z-20 w-[28%] h-[28%] rounded-full cb-legal-dot pointer-events-none transition-transform duration-150 ${
-                              isDragTarget ? 'scale-125' : 'scale-100'
-                            }`}
-                          />
-                        )}
-
-                        {showLegalDots && legal && legal.isCapture && (
-                          <span
-                            aria-hidden="true"
-                            data-testid={`capture-ring-${square}`}
-                            className={`absolute inset-[6%] z-20 rounded-full border-[3.5px] border-rose-500/90 ring-2 ring-amber-300/70 cb-capture-ring pointer-events-none transition-transform duration-150 ${
-                              isDragTarget ? 'scale-105' : 'scale-100'
-                            }`}
-                          />
-                        )}
-                      </button>
+                        </motion.div>
+                      </motion.div>
                     );
-                  })
+                  })}
+                </div>
+
+                {/* Floating Dragged Piece */}
+                {dragState && dragState.boardSize > 0 && (
+                  <div
+                    data-testid="dragged-piece-overlay"
+                    aria-hidden="true"
+                    style={{
+                      width: dragState.boardSize / 8,
+                      height: dragState.boardSize / 8,
+                      transform: `translate3d(${dragState.relX - dragState.boardSize / 16}px, ${
+                        dragState.relY - dragState.boardSize / 16
+                      }px, 0) scale(1.18)`,
+                    }}
+                    className="absolute top-0 left-0 z-40 flex items-center justify-center pointer-events-none drop-shadow-[10px_18px_16px_rgba(0,0,0,0.65)]"
+                  >
+                    <ChessPieceSvg
+                      type={dragState.type}
+                      color={dragState.color}
+                      theme={pieceTheme}
+                      className={`w-[94%] h-[94%] ${perspective3d ? 'cb-piece-3d-upright' : ''}`}
+                    />
+                  </div>
                 )}
               </div>
 
-              {/* Wood / Lacquer / Steel Grain Overlay */}
-              <div
-                aria-hidden="true"
-                className={`absolute inset-0 pointer-events-none z-[5] ${palette.textureClass}`}
-              />
-
-              {/* Captured Piece Ghosts */}
-              <AnimatePresence>
-                {capturedGhosts.map((ghost) => {
-                  const { col, row } = squareToGrid(ghost.square, orientation);
-                  return (
-                    <motion.div
-                      key={ghost.id}
-                      initial={{ opacity: 0.9, scale: 1 }}
-                      animate={{ opacity: 0, scale: 0.45 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.22, ease: 'easeOut' }}
-                      style={{
-                        left: `${col * 12.5}%`,
-                        top: `${row * 12.5}%`,
-                        width: '12.5%',
-                        height: '12.5%',
-                      }}
-                      className="absolute z-10 flex items-center justify-center pointer-events-none"
-                    >
-                      <ChessPieceSvg
-                        type={ghost.type}
-                        color={ghost.color}
-                        theme={pieceTheme}
-                        className={`w-[92%] h-[92%] ${perspective3d ? 'cb-piece-3d-upright' : ''}`}
-                      />
-                    </motion.div>
-                  );
-                })}
-              </AnimatePresence>
-
-              {/* Animated 3D Pieces */}
-              <div className="absolute inset-0 pointer-events-none z-10">
-                {pieces.map((p) => {
-                  const { col, row } = squareToGrid(p.square, orientation);
-                  const isMoving = movingSquares.has(p.square);
-                  const isBeingDragged = dragState?.from === p.square;
-                  const isDragSnapped = dragDropSnapSquareRef.current === p.square;
-                  const isSelectedPiece = selectedSquare === p.square && !isBeingDragged;
-
-                  return (
-                    <motion.div
-                      key={p.id}
-                      animate={{
-                        left: `${col * 12.5}%`,
-                        top: `${row * 12.5}%`,
-                        opacity: isBeingDragged ? 0.2 : 1,
-                      }}
-                      transition={{
-                        duration: isDragSnapped ? 0.045 : 0.21,
-                        ease: [0.16, 1, 0.3, 1],
-                      }}
-                      style={{
-                        width: '12.5%',
-                        height: '12.5%',
-                      }}
-                      className={`absolute flex items-center justify-center ${
-                        isMoving || isSelectedPiece ? 'z-30' : 'z-10'
-                      }`}
-                    >
-                      <motion.div
-                        key={isMoving ? `bounce-${p.id}-${p.square}-${fen}` : `rest-${p.id}`}
-                        initial={false}
-                        animate={
-                          isMoving
-                            ? {
-                                scale: isDragSnapped
-                                  ? [1.14, 0.95, 1.02, 1]
-                                  : [1, 1.14, 0.95, 1.02, 1],
-                                y: isDragSnapped ? [-5, 1.5, 0] : [0, -9, 1.5, 0],
-                              }
-                            : isSelectedPiece
-                            ? { scale: 1.09, y: -5 }
-                            : { scale: 1, y: 0 }
-                        }
-                        transition={{
-                          duration: isMoving ? (isDragSnapped ? 0.22 : 0.28) : 0.16,
-                          ease: 'easeOut',
-                        }}
-                        className={`w-[92%] h-[92%] flex items-center justify-center ${
-                          perspective3d ? 'cb-piece-3d-upright' : ''
-                        } ${
-                          isMoving || isSelectedPiece
-                            ? 'drop-shadow-[0_12px_14px_rgba(0,0,0,0.56)]'
-                            : ''
-                        }`}
-                      >
-                        <ChessPieceSvg
-                          type={p.type}
-                          color={p.color}
-                          theme={pieceTheme}
-                          className="w-full h-full"
-                        />
-                      </motion.div>
-                    </motion.div>
-                  );
-                })}
-              </div>
-
-              {/* Floating Dragged Piece */}
-              {dragState && dragState.boardSize > 0 && (
+              {/* Right Frame Ranks (8-1) mirroring Left Rim */}
+              {showCoordinates && (
                 <div
-                  data-testid="dragged-piece-overlay"
                   aria-hidden="true"
-                  style={{
-                    width: dragState.boardSize / 8,
-                    height: dragState.boardSize / 8,
-                    transform: `translate3d(${dragState.relX - dragState.boardSize / 16}px, ${
-                      dragState.relY - dragState.boardSize / 16
-                    }px, 0) scale(1.18)`,
-                  }}
-                  className="absolute top-0 left-0 z-40 flex items-center justify-center pointer-events-none drop-shadow-[0_18px_24px_rgba(0,0,0,0.58)]"
+                  className="w-3.5 sm:w-4.5 grid grid-rows-8 shrink-0 select-none"
                 >
-                  <ChessPieceSvg
-                    type={dragState.type}
-                    color={dragState.color}
-                    theme={pieceTheme}
-                    className={`w-[94%] h-[94%] ${perspective3d ? 'cb-piece-3d-upright' : ''}`}
-                  />
+                  {orderedRanks.map((rank) => (
+                    <span
+                      key={rank}
+                      className={`flex items-center justify-center text-[8px] sm:text-[9px] font-bold leading-none ${palette.frameCoordText}`}
+                    >
+                      {rank}
+                    </span>
+                  ))}
                 </div>
               )}
             </div>
 
-            {/* Right Frame Ranks (8-1) mirroring Left Rim */}
+            {/* Bottom Frame Files (A-H) */}
             {showCoordinates && (
-              <div
-                aria-hidden="true"
-                className="w-3.5 sm:w-4.5 grid grid-rows-8 shrink-0 select-none"
-              >
-                {orderedRanks.map((rank) => (
-                  <span
-                    key={rank}
-                    className={`flex items-center justify-center text-[8px] sm:text-[9px] font-bold leading-none ${palette.frameCoordText}`}
-                  >
-                    {rank}
-                  </span>
-                ))}
+              <div className="flex items-center">
+                <div className="w-3.5 sm:w-4.5 shrink-0" />
+                <div
+                  aria-hidden="true"
+                  data-testid="board-coords-files"
+                  className="flex-1 h-4 sm:h-4.5 grid grid-cols-8 select-none"
+                >
+                  {orderedFiles.map((file) => (
+                    <span
+                      key={file}
+                      className={`flex items-center justify-center text-[8px] sm:text-[10px] font-bold tracking-wider uppercase leading-none ${palette.frameCoordText}`}
+                    >
+                      {file.toUpperCase()}
+                    </span>
+                  ))}
+                </div>
+                <div className="w-3.5 sm:w-4.5 shrink-0" />
               </div>
             )}
           </div>
-
-          {/* Bottom Frame Files (A-H) */}
-          {showCoordinates && (
-            <div className="flex items-center">
-              <div className="w-3.5 sm:w-4.5 shrink-0" />
-              <div
-                aria-hidden="true"
-                data-testid="board-coords-files"
-                className="flex-1 h-4 sm:h-4.5 grid grid-cols-8 select-none"
-              >
-                {orderedFiles.map((file) => (
-                  <span
-                    key={file}
-                    className={`flex items-center justify-center text-[8px] sm:text-[10px] font-bold tracking-wider uppercase leading-none ${palette.frameCoordText}`}
-                  >
-                    {file.toUpperCase()}
-                  </span>
-                ))}
-              </div>
-              <div className="w-3.5 sm:w-4.5 shrink-0" />
-            </div>
-          )}
         </div>
 
         {/* Extruded 3D Front Wood Slab Edge + Integrated Sub-Panel Text */}
@@ -770,13 +814,16 @@ export const ArenaChessBoard: React.FC<ArenaChessBoardProps> = ({
           <div
             data-testid="board-3d-thickness"
             style={{ backgroundImage: palette.slabGradient }}
-            className="mx-auto w-full h-7 sm:h-8 rounded-b-[4px] border-x border-b border-black/85 shadow-[0_24px_40px_rgba(0,0,0,0.82)] relative overflow-hidden flex items-center justify-between px-4 sm:px-6"
+            className="mx-auto w-full h-7 sm:h-8 rounded-b-[5px] border-x border-b border-black/90 shadow-[0_24px_42px_rgba(0,0,0,0.88)] relative overflow-hidden flex items-center justify-between px-4 sm:px-6"
           >
-            <div className="absolute inset-x-0 top-0 h-[1.5px] bg-[#E8C597]/35" />
+            {/* Beveled Front Chamfer Catchlight & Side Corner Shadows */}
+            <div className="absolute inset-x-0 top-0 h-[1.5px] bg-[#E8C597]/45" />
+            <div className="absolute inset-y-0 left-0 w-2.5 bg-gradient-to-r from-black/45 to-transparent" />
+            <div className="absolute inset-y-0 right-0 w-2.5 bg-gradient-to-l from-black/55 to-transparent" />
             {frontPanel && (
               <div
                 data-testid="board-bottom-subpanel"
-                className="w-full flex items-center justify-between gap-2 text-[10px] sm:text-xs font-medium tracking-wide text-[#C2BAB2]"
+                className="relative z-10 w-full flex items-center justify-between gap-2 text-[10px] sm:text-xs font-medium tracking-wide text-[#D4CCC3]"
               >
                 <span data-testid="board-level-label" className="uppercase truncate">
                   {frontPanel.leftText}

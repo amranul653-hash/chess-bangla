@@ -23,108 +23,155 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
   const bodyId = `cb-bdy-${uid}`;
   const baseId = `cb-bas-${uid}`;
   const darkWellId = `cb-wel-${uid}`;
-  const shadowId = `cb-shd-${uid}`;
+  const castShadowId = `cb-csh-${uid}`;
+  const contactShadowId = `cb-ao-${uid}`;
 
-  const rimStroke = isWhite ? '#6D5438' : '#08090C';
-  const ringSheen = isWhite ? 'rgba(255,255,255,0.78)' : 'rgba(182,190,204,0.42)';
-  const ringDark = isWhite ? 'rgba(120,90,56,0.55)' : 'rgba(0,0,0,0.75)';
-  const strokeW = isModern ? 1.4 : 1.1;
+  // Crisp silhouette edge separation against both light maple & dark walnut squares
+  const rimStroke = isWhite ? '#4C351D' : '#050608';
+  const outerHaloStroke = isWhite ? 'rgba(42,24,10,0.22)' : 'rgba(226,232,240,0.16)';
+  const ringSheen = isWhite ? 'rgba(255,255,255,0.95)' : 'rgba(216,224,238,0.42)';
+  const ringSpecular = isWhite ? 'rgba(255,255,255,0.98)' : 'rgba(235,241,252,0.52)';
+  const ringDark = isWhite ? 'rgba(94,64,32,0.72)' : 'rgba(0,0,0,0.9)';
+  const strokeW = isModern ? 1.45 : 1.25;
 
   return (
     <svg
       viewBox="0 0 100 100"
-      className={`${className} select-none`}
+      className={`${className} select-none overflow-visible`}
       aria-hidden="true"
     >
       <defs>
-        {/* 3D Spherical / Domed Highlight */}
-        <radialGradient id={sphereId} cx="36%" cy="28%" r="68%">
+        {/* 3D Overhead-Left Spherical / Domed Highlight */}
+        <radialGradient id={sphereId} cx="32%" cy="24%" r="72%">
           {isWhite ? (
             <>
               <stop offset="0%" stopColor="#FFFFFF" />
-              <stop offset="32%" stopColor="#F5EDE0" />
-              <stop offset="68%" stopColor="#D7BF9E" />
-              <stop offset="100%" stopColor="#9C7F5B" />
+              <stop offset="22%" stopColor="#FFFDF7" />
+              <stop offset="52%" stopColor="#F6E9D2" />
+              <stop offset="80%" stopColor="#DFC69F" />
+              <stop offset="100%" stopColor="#B39164" />
             </>
           ) : (
             <>
-              <stop offset="0%" stopColor="#6D7380" />
-              <stop offset="28%" stopColor="#353840" />
-              <stop offset="68%" stopColor="#1B1D22" />
-              <stop offset="100%" stopColor="#090A0D" />
+              <stop offset="0%" stopColor="#525763" />
+              <stop offset="24%" stopColor="#323640" />
+              <stop offset="58%" stopColor="#1B1D23" />
+              <stop offset="86%" stopColor="#0E1014" />
+              <stop offset="100%" stopColor="#050608" />
             </>
           )}
         </radialGradient>
 
-        {/* Turned Cylindrical Lathe Shading */}
-        <linearGradient id={bodyId} x1="12%" y1="10%" x2="88%" y2="85%">
+        {/* Turned Cylindrical Lathe Shading (lit from upper-left) */}
+        <linearGradient id={bodyId} x1="10%" y1="8%" x2="90%" y2="88%">
           {isWhite ? (
             <>
-              <stop offset="0%" stopColor="#FCF7EE" />
-              <stop offset="35%" stopColor="#EBDBC2" />
-              <stop offset="72%" stopColor="#C8AD87" />
-              <stop offset="100%" stopColor="#9A7C57" />
+              <stop offset="0%" stopColor="#FFFDF9" />
+              <stop offset="26%" stopColor="#F9EFE0" />
+              <stop offset="58%" stopColor="#E6D0AC" />
+              <stop offset="84%" stopColor="#C9AA7E" />
+              <stop offset="100%" stopColor="#9E7C51" />
             </>
           ) : (
             <>
-              <stop offset="0%" stopColor="#4F545E" />
-              <stop offset="32%" stopColor="#2A2D34" />
-              <stop offset="75%" stopColor="#17191E" />
-              <stop offset="100%" stopColor="#0A0B0E" />
+              <stop offset="0%" stopColor="#464B56" />
+              <stop offset="24%" stopColor="#2A2D35" />
+              <stop offset="58%" stopColor="#17191F" />
+              <stop offset="88%" stopColor="#0D0E12" />
+              <stop offset="100%" stopColor="#050608" />
             </>
           )}
         </linearGradient>
 
         {/* Circular Plinth Base Shading */}
-        <linearGradient id={baseId} x1="0%" y1="0%" x2="100%" y2="12%">
+        <linearGradient id={baseId} x1="0%" y1="0%" x2="100%" y2="10%">
           {isWhite ? (
             <>
-              <stop offset="0%" stopColor="#B89B74" />
-              <stop offset="28%" stopColor="#F8F1E5" />
-              <stop offset="62%" stopColor="#DFCAA9" />
-              <stop offset="100%" stopColor="#8E704D" />
+              <stop offset="0%" stopColor="#C5A67B" />
+              <stop offset="26%" stopColor="#FFFDF7" />
+              <stop offset="55%" stopColor="#EFE0C6" />
+              <stop offset="84%" stopColor="#C4A478" />
+              <stop offset="100%" stopColor="#8E6E46" />
             </>
           ) : (
             <>
-              <stop offset="0%" stopColor="#0F1115" />
-              <stop offset="30%" stopColor="#434750" />
-              <stop offset="66%" stopColor="#1E2026" />
-              <stop offset="100%" stopColor="#07080A" />
+              <stop offset="0%" stopColor="#14161B" />
+              <stop offset="26%" stopColor="#454A55" />
+              <stop offset="54%" stopColor="#23262E" />
+              <stop offset="84%" stopColor="#111318" />
+              <stop offset="100%" stopColor="#050608" />
             </>
           )}
         </linearGradient>
 
         {/* Recessed Turret / Crown Interior */}
-        <radialGradient id={darkWellId} cx="45%" cy="45%" r="60%">
+        <radialGradient id={darkWellId} cx="42%" cy="42%" r="62%">
           {isWhite ? (
             <>
-              <stop offset="0%" stopColor="#7C6143" />
-              <stop offset="100%" stopColor="#BA9D77" />
+              <stop offset="0%" stopColor="#6B4D2F" />
+              <stop offset="100%" stopColor="#B8986E" />
             </>
           ) : (
             <>
-              <stop offset="0%" stopColor="#050608" />
-              <stop offset="100%" stopColor="#262930" />
+              <stop offset="0%" stopColor="#020304" />
+              <stop offset="100%" stopColor="#1F222A" />
             </>
           )}
         </radialGradient>
 
-        {/* Directional Cast Contact Shadow */}
-        <radialGradient id={shadowId} cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stopColor="rgba(0,0,0,0.58)" />
-          <stop offset="68%" stopColor="rgba(0,0,0,0.28)" />
+        {/* Strong Overhead-Left Directional Cast Shadow (projects bottom-right) */}
+        <radialGradient id={castShadowId} cx="45%" cy="48%" r="54%">
+          <stop offset="0%" stopColor="rgba(0,0,0,0.72)" />
+          <stop offset="55%" stopColor="rgba(0,0,0,0.42)" />
+          <stop offset="82%" stopColor="rgba(0,0,0,0.16)" />
+          <stop offset="100%" stopColor="rgba(0,0,0,0)" />
+        </radialGradient>
+
+        {/* Tight Ambient Occlusion Contact Shadow Directly Under Pedestal */}
+        <radialGradient id={contactShadowId} cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="rgba(0,0,0,0.9)" />
+          <stop offset="68%" stopColor="rgba(0,0,0,0.58)" />
           <stop offset="100%" stopColor="rgba(0,0,0,0)" />
         </radialGradient>
       </defs>
 
-      {/* Soft Cast Drop Shadow on Board Square */}
-      <ellipse cx="53.5" cy="80.5" rx="35" ry="15" fill={`url(#${shadowId})`} />
+      {/* Directional Cast Shadow Angled Bottom-Right from Overhead-Left Light */}
+      <ellipse
+        cx="59.5"
+        cy="82"
+        rx="38"
+        ry="13.5"
+        transform="rotate(11 59.5 82)"
+        fill={`url(#${castShadowId})`}
+      />
+      {/* Upper Body Directional Shadow Projection */}
+      <ellipse
+        cx="61"
+        cy="75"
+        rx="24"
+        ry="9.5"
+        transform="rotate(14 61 75)"
+        fill={`url(#${castShadowId})`}
+        opacity="0.65"
+      />
+      {/* Tight Contact AO Under Base */}
+      <ellipse cx="50" cy="79" rx="30" ry="11" fill={`url(#${contactShadowId})`} />
 
       {/* Shared Circular 3D Staunton Pedestal Base */}
       <g>
+        {/* Subtle Rim Separation Halo */}
+        <ellipse
+          cx="50"
+          cy="73.5"
+          rx="30.5"
+          ry="13"
+          fill="none"
+          stroke={outerHaloStroke}
+          strokeWidth="1.5"
+        />
         {/* Lower Plinth Skirt */}
         <path
-          d="M20 75 C20 84, 80 84, 80 75 L78 70 C78 78, 22 78, 22 70 Z"
+          d="M19.5 75 C19.5 84.5, 80.5 84.5, 80.5 75 L78.5 70 C78.5 78.5, 21.5 78.5, 21.5 70 Z"
           fill={`url(#${baseId})`}
           stroke={rimStroke}
           strokeWidth={strokeW}
@@ -132,8 +179,8 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
         <ellipse
           cx="50"
           cy="71"
-          rx="29"
-          ry="12.5"
+          rx="29.5"
+          ry="12.6"
           fill={`url(#${baseId})`}
           stroke={rimStroke}
           strokeWidth={strokeW}
@@ -141,18 +188,27 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
         {/* Upper Stepped Base Ring */}
         <ellipse
           cx="50"
-          cy="66.5"
-          rx="25"
+          cy="66.3"
+          rx="25.2"
           ry="10.2"
           fill={`url(#${baseId})`}
           stroke={ringDark}
-          strokeWidth="1.2"
+          strokeWidth="1.3"
         />
         <path
-          d="M27 66 C34 73, 66 73, 73 66"
+          d="M25.5 67.5 C34 74.2, 66 74.2, 74.5 67.5"
           fill="none"
           stroke={ringSheen}
-          strokeWidth="1.3"
+          strokeWidth="1.4"
+          strokeLinecap="round"
+        />
+        <path
+          d="M23 73.5 C32 80.2, 54 81, 66 77.5"
+          fill="none"
+          stroke={ringSheen}
+          strokeWidth="1.15"
+          strokeLinecap="round"
+          opacity="0.72"
         />
       </g>
 
@@ -160,38 +216,56 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
         <g>
           {/* Concave Tapered Stem */}
           <path
-            d="M32 65 C35 58, 39 51, 39.5 45 L60.5 45 C61 51, 65 58, 68 65 C68 71, 32 71, 32 65 Z"
+            d="M31.5 65 C35 58, 39 51, 39.5 45 L60.5 45 C61 51, 65 58, 68.5 65 C68.5 71, 31.5 71, 31.5 65 Z"
             fill={`url(#${bodyId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
+          />
+          {/* Left Stem Specular Streak */}
+          <path
+            d="M36.5 63.5 C39 57, 41.5 51, 42 46.5"
+            fill="none"
+            stroke={ringSheen}
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            opacity="0.7"
           />
           {/* Collar Ring */}
           <ellipse
             cx="50"
             cy="46"
-            rx="17"
+            rx="17.5"
             ry="6.8"
             fill={`url(#${baseId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
           />
+          <path
+            d="M34 45.5 C38 49.5, 55 50.5, 64 47"
+            fill="none"
+            stroke={ringSheen}
+            strokeWidth="1.2"
+            strokeLinecap="round"
+          />
           {/* Glossy 3D Spherical Head */}
           <circle
             cx="50"
-            cy="33.5"
-            r="16.5"
+            cy="33.2"
+            r="16.8"
             fill={`url(#${sphereId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
           />
+          {/* Crisp Overhead Specular Glint */}
           <ellipse
-            cx="43.5"
-            cy="26.5"
-            rx="5.2"
-            ry="3.1"
-            transform="rotate(-24 43.5 26.5)"
-            fill={ringSheen}
+            cx="42.5"
+            cy="25.5"
+            rx="5.6"
+            ry="3.2"
+            transform="rotate(-28 42.5 25.5)"
+            fill={ringSpecular}
           />
+          <circle cx="38.2" cy="31" r="1.5" fill={ringSpecular} opacity="0.65" />
         </g>
       )}
 
@@ -199,17 +273,25 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
         <g>
           {/* Fluted Cylindrical Tower Column */}
           <path
-            d="M31 65 L35.5 34 L64.5 34 L69 65 C69 71, 31 71, 31 65 Z"
+            d="M30.5 65 L35.2 34 L64.8 34 L69.5 65 C69.5 71, 30.5 71, 30.5 65 Z"
             fill={`url(#${bodyId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
+          />
+          <path
+            d="M36 63.5 L39 36.5"
+            fill="none"
+            stroke={ringSheen}
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            opacity="0.65"
           />
           {/* Turret Rim */}
           <ellipse
             cx="50"
             cy="31"
-            rx="22"
-            ry="9.5"
+            rx="22.4"
+            ry="9.6"
             fill={`url(#${baseId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
@@ -218,12 +300,19 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
           <ellipse cx="50" cy="30" rx="15" ry="6" fill={`url(#${darkWellId})`} />
           {/* 5 Sculpted 3D Battlements Around Rim */}
           <path
-            d="M28 29 L28 21 C28 19, 34 18, 35 20 L35 26 L40 25 L40 19 C40 17.5, 45 17, 46 18.5 L46 24.5 L54 24.5 L54 18.5 C55 17, 60 17.5, 60 19 L60 25 L65 26 L65 20 C66 18, 72 19, 72 21 L72 29 C72 34, 64 38, 50 38 C36 38, 28 34, 28 29 Z"
+            d="M27.8 29 L27.8 20.5 C27.8 18.5, 34 17.5, 35.2 19.5 L35.2 25.5 L40 24.5 L40 18.5 C40 17, 45 16.5, 46 18 L46 24 L54 24 L54 18 C55 16.5, 60 17, 60 18.5 L60 24.5 L64.8 25.5 L64.8 19.5 C66 17.5, 72.2 18.5, 72.2 20.5 L72.2 29 C72.2 34.2, 64 38.2, 50 38.2 C36 38.2, 27.8 34.2, 27.8 29 Z"
             fill={`url(#${sphereId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
           />
           <ellipse cx="50" cy="27.5" rx="14.5" ry="4.8" fill={`url(#${darkWellId})`} />
+          <path
+            d="M30 31.5 C36 35.5, 52 36.5, 62 34.2"
+            fill="none"
+            stroke={ringSheen}
+            strokeWidth="1.2"
+            strokeLinecap="round"
+          />
         </g>
       )}
 
@@ -233,15 +322,15 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
           <ellipse
             cx="50"
             cy="63"
-            rx="21.5"
-            ry="8.5"
+            rx="21.8"
+            ry="8.6"
             fill={`url(#${baseId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
           />
           {/* Sculpted 3/4 Horse Head & Arched Neck */}
           <path
-            d="M33 63 C35 55, 40 49, 43 44 L31 46.5 C26.5 47.5, 24.5 43, 27 38 C30.5 31, 37.5 23, 45 20 L48 13.5 L53 19 C57 18, 60 14, 62 15.5 C64 17, 63 22, 62 24 C69.5 31, 72 45, 67 63 C66 68, 34 68, 33 63 Z"
+            d="M32.5 63 C34.5 55, 40 49, 43 44 L30.8 46.8 C26.2 47.8, 24.2 43, 26.8 37.8 C30.4 30.8, 37.5 22.8, 45 19.5 L48 13 L53.2 18.8 C57.2 17.8, 60.2 13.8, 62.4 15.2 C64.4 16.8, 63.2 21.8, 62.2 23.8 C69.8 30.8, 72.4 45, 67.2 63 C66 68, 33.8 68, 32.5 63 Z"
             fill={`url(#${sphereId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
@@ -249,23 +338,31 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
           />
           {/* Mane Ridge Shading */}
           <path
-            d="M58 24 C64 31, 66 44, 62 60"
+            d="M58 24 C64.2 31, 66.2 44, 62 60"
             fill="none"
             stroke={ringDark}
+            strokeWidth="2.6"
+            strokeLinecap="round"
+          />
+          {/* Cheek & Jawline Sculpting */}
+          <path
+            d="M42.5 43.5 C46 40.5, 49.5 36.5, 50.5 31.5"
+            fill="none"
+            stroke={ringDark}
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            opacity="0.7"
+          />
+          {/* Brow & Bridge Specular Highlight */}
+          <path
+            d="M34.5 37 C38.8 29.8, 45.5 24.2, 52.8 22.2"
+            fill="none"
+            stroke={ringSpecular}
             strokeWidth="2.4"
             strokeLinecap="round"
           />
-          {/* Brow & Cheek Specular Highlight */}
-          <path
-            d="M36 37 C40 30, 46 25, 53 23"
-            fill="none"
-            stroke={ringSheen}
-            strokeWidth="2.2"
-            strokeLinecap="round"
-          />
-          {/* Eye & Nostril Contour */}
-          <circle cx="40.5" cy="30.5" r="1.7" fill={ringDark} />
-          <circle cx="29.8" cy="41.5" r="1.3" fill={ringDark} />
+          <circle cx="40.2" cy="30.5" r="1.8" fill={ringDark} />
+          <circle cx="29.6" cy="41.5" r="1.4" fill={ringDark} />
         </g>
       )}
 
@@ -273,52 +370,62 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
         <g>
           {/* Tapered Stem */}
           <path
-            d="M32 65 C35 57, 38 52, 39 46 L61 46 C62 52, 65 57, 68 65 C68 70, 32 70, 32 65 Z"
+            d="M31.5 65 C35 57, 38 52, 39 46 L61 46 C62 52, 65 57, 68.5 65 C68.5 70, 31.5 70, 31.5 65 Z"
             fill={`url(#${bodyId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
+          />
+          <path
+            d="M36.5 63.5 C39 57, 41 52, 42 47.5"
+            fill="none"
+            stroke={ringSheen}
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            opacity="0.68"
           />
           {/* Collar Ring */}
           <ellipse
             cx="50"
             cy="47.5"
-            rx="18.5"
-            ry="7.5"
+            rx="18.8"
+            ry="7.6"
             fill={`url(#${baseId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
           />
           {/* Sculpted 3D Mitre Dome */}
           <path
-            d="M50 18.5 C38 24, 33 35, 36.5 46 C39 51, 61 51, 63.5 46 C67 35, 62 24, 50 18.5 Z"
+            d="M50 18.2 C37.5 23.8, 32.8 35, 36.2 46 C38.8 51.2, 61.2 51.2, 63.8 46 C67.2 35, 62.5 23.8, 50 18.2 Z"
             fill={`url(#${sphereId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
           />
           {/* Diagonal Mitre Cleft Notch */}
           <path
-            d="M52 28 L59.5 35.5"
+            d="M52 27.8 L59.8 35.8"
             stroke={ringDark}
-            strokeWidth="2.8"
+            strokeWidth="3"
             strokeLinecap="round"
           />
           <ellipse
-            cx="43.5"
-            cy="30"
-            rx="4.5"
-            ry="7.5"
-            transform="rotate(14 43.5 30)"
-            fill={ringSheen}
+            cx="42.8"
+            cy="29.5"
+            rx="4.6"
+            ry="7.8"
+            transform="rotate(15 42.8 29.5)"
+            fill={ringSpecular}
+            opacity="0.88"
           />
           {/* Apex Finial Ball */}
           <circle
             cx="50"
-            cy="15.5"
-            r="4.6"
+            cy="15.2"
+            r="4.8"
             fill={`url(#${sphereId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
           />
+          <circle cx="48.5" cy="13.8" r="1.6" fill={ringSpecular} />
         </g>
       )}
 
@@ -326,44 +433,53 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
         <g>
           {/* Fluted Royal Body */}
           <path
-            d="M31.5 65 L37.5 36 L62.5 36 L68.5 65 C68.5 70, 31.5 70, 31.5 65 Z"
+            d="M31 65 L37.2 36 L62.8 36 L69 65 C69 70, 31 70, 31 65 Z"
             fill={`url(#${bodyId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
           />
+          <path
+            d="M36 63.5 L40 38.5"
+            fill="none"
+            stroke={ringSheen}
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            opacity="0.68"
+          />
           <ellipse
             cx="50"
             cy="39.5"
-            rx="17"
-            ry="6.6"
+            rx="17.4"
+            ry="6.8"
             fill={`url(#${baseId})`}
             stroke={ringDark}
-            strokeWidth="1.2"
+            strokeWidth="1.3"
           />
           {/* Elliptical Scalloped Coronet */}
           <path
-            d="M27.5 28 L33 37 C37 42, 63 42, 67 37 L72.5 28 L64.5 31.5 L61 21 L55.5 28.5 L50 19 L44.5 28.5 L39 21 L35.5 31.5 Z"
+            d="M27 27.8 L32.8 37 C37 42.2, 63 42.2, 67.2 37 L73 27.8 L64.5 31.5 L61 20.5 L55.5 28.5 L50 18.5 L44.5 28.5 L39 20.5 L35.5 31.5 Z"
             fill={`url(#${sphereId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
             strokeLinejoin="round"
           />
           {/* Inner Crown Cap & Central Orb */}
-          <ellipse cx="50" cy="27.5" rx="13" ry="5.5" fill={`url(#${darkWellId})`} />
+          <ellipse cx="50" cy="27.5" rx="13.2" ry="5.6" fill={`url(#${darkWellId})`} />
           <ellipse
             cx="50"
-            cy="26"
-            rx="8.5"
+            cy="25.8"
+            rx="8.6"
             ry="5"
             fill={`url(#${sphereId})`}
             stroke={rimStroke}
             strokeWidth="1"
           />
-          <circle cx="50" cy="18.2" r="2.7" fill={`url(#${sphereId})`} stroke={rimStroke} strokeWidth="0.9" />
-          <circle cx="39" cy="20.5" r="2.1" fill={`url(#${sphereId})`} stroke={rimStroke} strokeWidth="0.9" />
-          <circle cx="61" cy="20.5" r="2.1" fill={`url(#${sphereId})`} stroke={rimStroke} strokeWidth="0.9" />
-          <circle cx="27.5" cy="27.5" r="2.0" fill={`url(#${sphereId})`} stroke={rimStroke} strokeWidth="0.9" />
-          <circle cx="72.5" cy="27.5" r="2.0" fill={`url(#${sphereId})`} stroke={rimStroke} strokeWidth="0.9" />
+          <ellipse cx="47.2" cy="24.2" rx="3" ry="1.6" fill={ringSpecular} />
+          <circle cx="50" cy="17.8" r="2.8" fill={`url(#${sphereId})`} stroke={rimStroke} strokeWidth="0.95" />
+          <circle cx="39" cy="20.2" r="2.2" fill={`url(#${sphereId})`} stroke={rimStroke} strokeWidth="0.95" />
+          <circle cx="61" cy="20.2" r="2.2" fill={`url(#${sphereId})`} stroke={rimStroke} strokeWidth="0.95" />
+          <circle cx="27" cy="27.2" r="2.1" fill={`url(#${sphereId})`} stroke={rimStroke} strokeWidth="0.95" />
+          <circle cx="73" cy="27.2" r="2.1" fill={`url(#${sphereId})`} stroke={rimStroke} strokeWidth="0.95" />
         </g>
       )}
 
@@ -371,16 +487,24 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
         <g>
           {/* Royal Turned Body */}
           <path
-            d="M31 65 L36.5 36 L63.5 36 L69 65 C69 70, 31 70, 31 65 Z"
+            d="M30.5 65 L36.2 36 L63.8 36 L69.5 65 C69.5 70, 30.5 70, 30.5 65 Z"
             fill={`url(#${bodyId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
+          />
+          <path
+            d="M36 63.5 L39.5 38.5"
+            fill="none"
+            stroke={ringSheen}
+            strokeWidth="1.6"
+            strokeLinecap="round"
+            opacity="0.68"
           />
           {/* Heavy Crown Collar */}
           <ellipse
             cx="50"
             cy="37"
-            rx="19.5"
+            rx="19.8"
             ry="7.8"
             fill={`url(#${baseId})`}
             stroke={rimStroke}
@@ -388,7 +512,7 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
           />
           {/* Flared Crown Rim */}
           <path
-            d="M31.5 29 C31.5 21, 68.5 21, 68.5 29 C68.5 36, 31.5 36, 31.5 29 Z"
+            d="M31.2 29 C31.2 20.8, 68.8 20.8, 68.8 29 C68.8 36.2, 31.2 36.2, 31.2 29 Z"
             fill={`url(#${sphereId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
@@ -397,21 +521,22 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
           <ellipse
             cx="50"
             cy="26.5"
-            rx="14"
+            rx="14.2"
             ry="6.8"
             fill={`url(#${baseId})`}
             stroke={ringDark}
-            strokeWidth="1.2"
+            strokeWidth="1.3"
           />
+          <ellipse cx="44.5" cy="24.5" rx="4.5" ry="2" fill={ringSpecular} opacity="0.72" />
           {/* Sculpted 3D Cross Finial */}
           <path
-            d="M47 9.5 H53 V14.5 H58 V20 H53 V25.5 H47 V20 H42 V14.5 H47 Z"
+            d="M47 9 H53 V14.2 H58.2 V19.8 H53 V25.5 H47 V19.8 H41.8 V14.2 H47 Z"
             fill={`url(#${sphereId})`}
             stroke={rimStroke}
             strokeWidth={strokeW}
             strokeLinejoin="round"
           />
-          <rect x="48.2" y="10.8" width="2.1" height="4.5" rx="0.8" fill={ringSheen} />
+          <rect x="48" y="10.2" width="2.2" height="4.8" rx="0.8" fill={ringSpecular} />
         </g>
       )}
     </svg>
