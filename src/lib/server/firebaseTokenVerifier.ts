@@ -46,7 +46,7 @@ function decodeBase64UrlJson<T>(segment: string): T {
  */
 export async function verifyFirebaseIdToken(
   idToken: string,
-  expectedProjectId: string
+  expectedProjectId: string | string[]
 ): Promise<VerifiedFirebaseUser> {
   const parts = idToken.split('.');
   if (parts.length !== 3) {
@@ -80,7 +80,7 @@ function verifyWithCert(
   payloadB64: string,
   signatureB64: string,
   certPem: string,
-  expectedProjectId: string
+  expectedProjectId: string | string[]
 ): VerifiedFirebaseUser {
   const verifier = crypto.createVerify('RSA-SHA256');
   verifier.update(`${headerB64}.${payloadB64}`);
@@ -105,11 +105,14 @@ function verifyWithCert(
     picture?: string;
   }>(payloadB64);
 
+  const allowedProjectIds = Array.isArray(expectedProjectId)
+    ? expectedProjectId.filter(Boolean)
+    : [expectedProjectId];
   const nowSec = Math.floor(Date.now() / 1000);
-  if (payload.aud !== expectedProjectId) {
+  if (!payload.aud || !allowedProjectIds.includes(payload.aud)) {
     throw new Error('Invalid Firebase token audience');
   }
-  if (payload.iss !== `https://securetoken.google.com/${expectedProjectId}`) {
+  if (payload.iss !== `https://securetoken.google.com/${payload.aud}`) {
     throw new Error('Invalid Firebase token issuer');
   }
   if (!payload.sub || typeof payload.sub !== 'string' || payload.sub.length > 128) {
