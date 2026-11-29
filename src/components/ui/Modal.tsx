@@ -38,15 +38,15 @@ export const Modal: React.FC<ModalProps> = ({
       }}
     >
       <div
-        className={`w-full ${maxWidthClass} rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#10192B] p-6 shadow-2xl text-slate-900 dark:text-slate-100 max-h-[90vh] overflow-y-auto`}
+        className={`w-full ${maxWidthClass} rounded-2xl border border-[#D7D3CA] dark:border-[#3D3A36] bg-white dark:bg-[#302E2B] p-6 shadow-2xl text-slate-900 dark:text-[#F1EFEA] max-h-[90vh] overflow-y-auto`}
       >
-        <div className="flex items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-4 pb-4 border-b border-[#E2DFD9] dark:border-[#3D3A36]">
           <h2 className="text-lg font-bold tracking-tight">{title}</h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500"
+            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:text-[#9E9B95] dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#3A3733] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81B64C]"
           >
             <X className="w-4 h-4" />
           </button>

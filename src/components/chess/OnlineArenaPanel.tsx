@@ -31,6 +31,7 @@ interface OnlineArenaPanelProps {
   activeGame: OnlineGameRoom | null;
   playerIdentity: { id: string; name: string };
   initialInviteCode?: string | null;
+  initialTimeControlId?: TimeControlId;
   onGameJoined: (game: OnlineGameRoom) => void;
 }
 
@@ -38,10 +39,11 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
   activeGame,
   playerIdentity,
   initialInviteCode = null,
+  initialTimeControlId = '10m',
   onGameJoined,
 }) => {
   const { language, user } = useApp();
-  const [timeControlId, setTimeControlId] = useState<TimeControlId>('10m');
+  const [timeControlId, setTimeControlId] = useState<TimeControlId>(initialTimeControlId);
   const [rated, setRated] = useState(false);
   const [inviteColor, setInviteColor] = useState<'w' | 'b' | 'random'>('random');
   const [joinCode, setJoinCode] = useState(() =>
@@ -63,6 +65,10 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
   useEffect(() => {
     searchingRef.current = searching;
   }, [searching]);
+
+  useEffect(() => {
+    setTimeControlId(initialTimeControlId);
+  }, [initialTimeControlId]);
 
   useEffect(() => {
     if (initialInviteCode) {

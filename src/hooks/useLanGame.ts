@@ -7,6 +7,12 @@ import {
 } from '../lib/lan/webrtc-peer';
 import type { LanMessage } from '../lib/lan/lan-message-schema';
 import {
+  filterDiscoverableLanHosts,
+  parseJoinHostTarget,
+  type DiscoverableLanHost,
+  type LanPendingJoiner,
+} from '../lib/lan/localHostHelpers';
+import {
   buildPgnFromMoves,
   getBoardStatus,
   tryMakeMove,
@@ -20,6 +26,7 @@ import {
   type MatchChatMessage,
 } from '../lib/chat/matchChat';
 import { useChessClock } from './useChessClock';
+import type { LanMatchRoom } from '../lib/server/lanStore';
 import type {
   GameResult,
   GameResultReason,
@@ -30,8 +37,12 @@ import type {
 } from '../types/chess';
 
 export type LanRole = 'host' | 'guest' | null;
+export type LanTransportMode = 'local_ws' | 'webrtc_qr' | null;
+export type LanJoinRequestStatus = 'idle' | 'sending' | 'waiting_approval' | 'declined' | 'error';
 
 export interface LanGameState {
+  lanPeerId: string;
+  transportMode: LanTransportMode;
   role: LanRole;
   connectionState: LanConnectionState;
   errorCode: string | null;
@@ -53,15 +64,50 @@ export interface LanGameState {
   answerCode: string;
   opponentDisconnected: boolean;
   chatMessages: MatchChatMessage[];
+  // Seamless Host & Join Local Wi-Fi / Hotspot workflow fields
+  discoveredHosts: DiscoverableLanHost[];
+  localIps: string[];
+  hostingCode: string | null;
+  hostingUrls: string[];
+  pendingJoinRequest: LanPendingJoiner | null;
+  joinRequestStatus: LanJoinRequestStatus;
+  lanMatchId: string | null;
+  targetOrigin: string;
 }
 
-export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
+function resolveTabLanPeerId(): string {
+  if (typeof window === 'undefined') {
+    return `lan-${Math.random().toString(36).slice(2, 10)}`;
+  }
+  const key = 'cb_lan_tab_peer_id';
+  try {
+    const existing = window.sessionStorage.getItem(key);
+    if (existing) return existing;
+    const fresh = `lan-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    window.sessionStorage.setItem(key, fresh);
+    return fresh;
+  } catch {
+    return `lan-${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+export function useLanGame(
+  onGameCompleted?: (summary: GameSummary) => void,
+  options?: { enabled?: boolean }
+) {
   const peerRef = useRef<LanWebRtcPeer | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
   const startedAtRef = useRef<number>(Date.now());
   const savedResultRef = useRef<boolean>(false);
   const lastHeartbeatRef = useRef<number>(Date.now());
+  const lanPeerIdRef = useRef<string>(resolveTabLanPeerId());
+  const onGameCompletedRef = useRef(onGameCompleted);
+  onGameCompletedRef.current = onGameCompleted;
+  const enabled = options?.enabled ?? true;
 
-  const [state, setState] = useState<LanGameState>({
+  const [state, setState] = useState<LanGameState>(() => ({
+    lanPeerId: lanPeerIdRef.current,
+    transportMode: null,
     role: null,
     connectionState: 'idle',
     errorCode: null,
@@ -83,7 +129,15 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
     answerCode: '',
     opponentDisconnected: false,
     chatMessages: [],
-  });
+    discoveredHosts: [],
+    localIps: [],
+    hostingCode: null,
+    hostingUrls: [],
+    pendingJoinRequest: null,
+    joinRequestStatus: 'idle',
+    lanMatchId: null,
+    targetOrigin: '',
+  }));
 
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -93,6 +147,7 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
     {
       pauseOnHidden: false,
       onTimeout: (loser) => {
+        if (stateRef.current.transportMode === 'local_ws') return; // Server sweeps local_ws clocks
         if (stateRef.current.role !== 'host' || stateRef.current.status !== 'playing') return;
         const res: Exclude<GameResult, '*'> = loser === 'w' ? '0-1' : '1-0';
         endMatch('host_broadcast', res, 'timeout');
@@ -107,7 +162,7 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
       const whiteName = finalState.localColor === 'w' ? finalState.localName : finalState.remoteName;
       const blackName = finalState.localColor === 'b' ? finalState.localName : finalState.remoteName;
       const summary: GameSummary = {
-        id: `lan-${Date.now()}`,
+        id: finalState.lanMatchId || `lan-${Date.now()}`,
         mode: 'lan',
         whiteName,
         blackName,
@@ -123,9 +178,9 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
         createdAt: new Date().toISOString(),
         isCasual: true,
       };
-      onGameCompleted?.(summary);
+      onGameCompletedRef.current?.(summary);
     },
-    [onGameCompleted]
+    []
   );
 
   const endMatch = useCallback(
@@ -154,6 +209,507 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
     [persistCompletedSummary, setPaused]
   );
 
+  const buildLanHeaders = useCallback((name: string, includeJson = false) => {
+    const h: Record<string, string> = {
+      'x-cb-lan-peer-id': lanPeerIdRef.current,
+      'x-cb-player-name': encodeURIComponent(name || 'Player'),
+    };
+    if (includeJson) h['Content-Type'] = 'application/json';
+    return h;
+  }, []);
+
+  const applyServerLanMatch = useCallback(
+    (match: LanMatchRoom, isInitialStart = false) => {
+      const peerId = lanPeerIdRef.current;
+      const isWhite = match.whitePlayerId === peerId;
+      const localColor: PlayerColor = isWhite ? 'w' : 'b';
+      const localName = isWhite ? match.whiteName : match.blackName;
+      const remoteName = isWhite ? match.blackName : match.whiteName;
+      const role: LanRole = isWhite ? 'host' : 'guest';
+      const turn = new Chess(match.fen).turn() as PlayerColor;
+
+      if (isInitialStart || stateRef.current.lanMatchId !== match.id) {
+        startedAtRef.current = match.createdAt || Date.now();
+        savedResultRef.current = false;
+        resetClock(match.timeControlId);
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'subscribe_lan_match', matchId: match.id }));
+        }
+      }
+
+      if (match.status === 'ended') {
+        syncFromHost(match.whiteMs, match.blackMs, turn, true);
+        setPaused(true);
+      } else if (match.moves.length >= 1) {
+        syncFromHost(match.whiteMs, match.blackMs, turn, false);
+      }
+
+      setState((prev) => {
+        const next: LanGameState = {
+          ...prev,
+          transportMode: 'local_ws',
+          role,
+          connectionState: match.status === 'ended' ? 'ended' : 'connected',
+          errorCode: null,
+          localName,
+          remoteName,
+          localColor,
+          timeControlId: match.timeControlId,
+          fen: match.fen,
+          moves: match.moves,
+          lastMove: match.lastMove,
+          status: match.status,
+          result: match.result,
+          reason: match.reason,
+          incomingDrawOffer: Boolean(match.drawOfferFrom && match.drawOfferFrom !== localColor),
+          outgoingDrawOffer: match.drawOfferFrom === localColor,
+          incomingRematch: Boolean(match.rematchFrom && match.rematchFrom !== localColor),
+          outgoingRematch: match.rematchFrom === localColor,
+          pendingJoinRequest: null,
+          joinRequestStatus: 'idle',
+          lanMatchId: match.id,
+          chatMessages: match.chatMessages,
+        };
+        if (match.status === 'ended' && match.result !== '*' && match.reason) {
+          persistCompletedSummary(next, match.result, match.reason);
+        }
+        return next;
+      });
+
+      if (match.nextMatchId && match.nextMatchId !== match.id) {
+        const base = stateRef.current.targetOrigin;
+        void fetch(`${base}/api/lan/matches/${encodeURIComponent(match.nextMatchId)}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (d?.match) {
+              applyServerLanMatch(d.match as LanMatchRoom, true);
+            }
+          })
+          .catch(() => undefined);
+      }
+    },
+    [persistCompletedSummary, resetClock, setPaused, syncFromHost]
+  );
+
+  const applyServerLanMatchRef = useRef(applyServerLanMatch);
+  applyServerLanMatchRef.current = applyServerLanMatch;
+
+  // Real-time WebSocket connection for LAN Host Discovery, Confirmation Modal & Live Match Sync
+  const shouldMaintainWs =
+    enabled ||
+    state.transportMode === 'local_ws' ||
+    Boolean(state.hostingCode) ||
+    Boolean(state.lanMatchId);
+
+  useEffect(() => {
+    if (!shouldMaintainWs || typeof window === 'undefined') return;
+    let disposed = false;
+    let reconnectTimer: number | null = null;
+    const origin = state.targetOrigin;
+
+    const refreshHosts = async () => {
+      try {
+        const res = await fetch(`${origin}/api/lan/hosts`);
+        if (!res.ok || disposed) return;
+        const data = (await res.json()) as {
+          hosts?: DiscoverableLanHost[];
+          localIps?: string[];
+        };
+        setState((prev) => ({
+          ...prev,
+          discoveredHosts: filterDiscoverableLanHosts(data.hosts ?? [], lanPeerIdRef.current),
+          localIps: data.localIps ?? prev.localIps,
+        }));
+      } catch {
+        // ignore transient network errors
+      }
+    };
+
+    const connectWs = () => {
+      if (disposed) return;
+      let wsUrl = '';
+      if (origin) {
+        const parsed = new URL(origin);
+        const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+        wsUrl = `${wsProto}//${parsed.host}/ws/lan?lanPeerId=${encodeURIComponent(lanPeerIdRef.current)}`;
+      } else {
+        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        wsUrl = `${wsProto}//${window.location.host}/ws/lan?lanPeerId=${encodeURIComponent(lanPeerIdRef.current)}`;
+      }
+
+      const socket = new WebSocket(wsUrl);
+      wsRef.current = socket;
+
+      socket.onopen = () => {
+        if (disposed) {
+          socket.close();
+          return;
+        }
+        socket.send(JSON.stringify({ type: 'subscribe_lan_hosts' }));
+        if (stateRef.current.hostingCode) {
+          socket.send(
+            JSON.stringify({ type: 'subscribe_lan_host', code: stateRef.current.hostingCode })
+          );
+        }
+        if (stateRef.current.lanMatchId) {
+          socket.send(
+            JSON.stringify({ type: 'subscribe_lan_match', matchId: stateRef.current.lanMatchId })
+          );
+        }
+      };
+
+      socket.onmessage = (event) => {
+        if (disposed) return;
+        try {
+          const msg = JSON.parse(event.data as string) as
+            | { type: 'lan_hosts_updated'; hosts: DiscoverableLanHost[]; localIps: string[] }
+            | { type: 'lan_join_request'; code: string; joiner: LanPendingJoiner }
+            | { type: 'lan_join_declined'; code: string; joinerPlayerId: string }
+            | { type: 'lan_host_cancelled'; code: string }
+            | { type: 'lan_match_started'; code: string; match: LanMatchRoom }
+            | { type: 'lan_match_state'; match: LanMatchRoom };
+
+          if (msg.type === 'lan_hosts_updated') {
+            setState((prev) => ({
+              ...prev,
+              discoveredHosts: filterDiscoverableLanHosts(msg.hosts, lanPeerIdRef.current),
+              localIps: msg.localIps,
+            }));
+          } else if (msg.type === 'lan_join_request') {
+            if (
+              stateRef.current.role === 'host' &&
+              stateRef.current.hostingCode === msg.code
+            ) {
+              setState((prev) => ({
+                ...prev,
+                pendingJoinRequest: msg.joiner,
+                connectionState: 'connecting',
+              }));
+            }
+          } else if (msg.type === 'lan_join_declined') {
+            if (
+              stateRef.current.role === 'guest' &&
+              msg.joinerPlayerId === lanPeerIdRef.current
+            ) {
+              setState((prev) => ({
+                ...prev,
+                role: null,
+                transportMode: null,
+                status: 'setup',
+                connectionState: 'idle',
+                hostingCode: null,
+                joinRequestStatus: 'declined',
+                errorCode: 'JOIN_DECLINED',
+              }));
+            }
+          } else if (msg.type === 'lan_host_cancelled') {
+            if (
+              stateRef.current.role === 'guest' &&
+              stateRef.current.hostingCode === msg.code &&
+              stateRef.current.status === 'pairing'
+            ) {
+              setState((prev) => ({
+                ...prev,
+                role: null,
+                transportMode: null,
+                status: 'setup',
+                connectionState: 'idle',
+                hostingCode: null,
+                joinRequestStatus: 'error',
+                errorCode: 'HOST_CANCELLED',
+              }));
+            }
+          } else if (msg.type === 'lan_match_started') {
+            applyServerLanMatchRef.current(msg.match, true);
+          } else if (msg.type === 'lan_match_state') {
+            applyServerLanMatchRef.current(msg.match, false);
+          }
+        } catch {
+          // ignore invalid frame
+        }
+      };
+
+      socket.onclose = () => {
+        if (!disposed) {
+          reconnectTimer = window.setTimeout(connectWs, 2000);
+        }
+      };
+    };
+
+    void refreshHosts();
+    connectWs();
+
+    return () => {
+      disposed = true;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      const sock = wsRef.current;
+      wsRef.current = null;
+      if (sock) {
+        sock.onclose = null;
+        sock.onerror = null;
+        sock.onmessage = null;
+        if (sock.readyState === WebSocket.OPEN) {
+          sock.close();
+        }
+      }
+    };
+  }, [shouldMaintainWs, state.targetOrigin]);
+
+  const refreshDiscoveredHosts = useCallback(async (overrideOrigin?: string) => {
+    const base = overrideOrigin ?? stateRef.current.targetOrigin;
+    try {
+      const res = await fetch(`${base}/api/lan/hosts`);
+      if (!res.ok) return [];
+      const data = (await res.json()) as {
+        hosts?: DiscoverableLanHost[];
+        localIps?: string[];
+      };
+      const filtered = filterDiscoverableLanHosts(data.hosts ?? [], lanPeerIdRef.current);
+      setState((prev) => ({
+        ...prev,
+        discoveredHosts: filtered,
+        localIps: data.localIps ?? prev.localIps,
+      }));
+      return filtered;
+    } catch {
+      return [];
+    }
+  }, []);
+
+  const createLocalHostGame = useCallback(
+    async (params: { playerName: string; timeControlId: TimeControlId }) => {
+      const cleanName = params.playerName.trim().slice(0, 20) || 'Player 1';
+      setState((prev) => ({
+        ...prev,
+        transportMode: 'local_ws',
+        role: 'host',
+        localName: cleanName,
+        localColor: 'w',
+        timeControlId: params.timeControlId,
+        status: 'pairing',
+        connectionState: 'waiting_for_player',
+        errorCode: null,
+        pendingJoinRequest: null,
+        hostingCode: null,
+        hostingUrls: [],
+        targetOrigin: '',
+      }));
+
+      try {
+        const res = await fetch('/api/lan/hosts', {
+          method: 'POST',
+          headers: buildLanHeaders(cleanName, true),
+          body: JSON.stringify({
+            playerName: cleanName,
+            timeControlId: params.timeControlId,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.host) {
+          setState((prev) => ({
+            ...prev,
+            role: null,
+            transportMode: null,
+            status: 'setup',
+            connectionState: 'idle',
+            errorCode: data.error || 'HOST_FAILED',
+          }));
+          return;
+        }
+        const hostInfo = data.host as DiscoverableLanHost;
+        setState((prev) => ({
+          ...prev,
+          hostingCode: hostInfo.code,
+          hostingUrls: hostInfo.localUrls ?? [],
+          localIps: data.localIps ?? prev.localIps,
+          discoveredHosts: filterDiscoverableLanHosts(data.hosts ?? [], lanPeerIdRef.current),
+        }));
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'subscribe_lan_host', code: hostInfo.code }));
+        }
+      } catch {
+        setState((prev) => ({
+          ...prev,
+          role: null,
+          transportMode: null,
+          status: 'setup',
+          connectionState: 'idle',
+          errorCode: 'CONNECTION_FAILED',
+        }));
+      }
+    },
+    [buildLanHeaders]
+  );
+
+  const sendJoinHostRequest = useCallback(
+    async (rawTargetOrCode: string, playerName: string) => {
+      const cleanName = playerName.trim().slice(0, 20) || 'Player 2';
+      const parsed = parseJoinHostTarget(rawTargetOrCode);
+      if (parsed.kind === 'empty' || parsed.kind === 'invalid') {
+        setState((prev) => ({
+          ...prev,
+          errorCode: 'INVALID_HOST_TARGET',
+          joinRequestStatus: 'error',
+        }));
+        return;
+      }
+
+      const targetOrigin = parsed.kind === 'ip' ? parsed.origin : '';
+      let hostCode = parsed.code ?? '';
+
+      setState((prev) => ({
+        ...prev,
+        errorCode: null,
+        localName: cleanName,
+        joinRequestStatus: 'sending',
+        targetOrigin,
+      }));
+
+      try {
+        // If user entered an IP without a host code, discover the active host at that IP
+        if (!hostCode && parsed.kind === 'ip') {
+          const hostsRes = await fetch(`${targetOrigin}/api/lan/hosts`);
+          if (!hostsRes.ok) {
+            setState((prev) => ({
+              ...prev,
+              joinRequestStatus: 'error',
+              errorCode: 'HOST_UNREACHABLE',
+            }));
+            return;
+          }
+          const hostsData = (await hostsRes.json()) as {
+            hosts?: DiscoverableLanHost[];
+            localIps?: string[];
+          };
+          const available = filterDiscoverableLanHosts(
+            hostsData.hosts ?? [],
+            lanPeerIdRef.current
+          );
+          if (available.length === 0) {
+            setState((prev) => ({
+              ...prev,
+              discoveredHosts: [],
+              joinRequestStatus: 'error',
+              errorCode: 'NO_ACTIVE_HOST',
+            }));
+            return;
+          }
+          if (available.length > 1) {
+            setState((prev) => ({
+              ...prev,
+              discoveredHosts: available,
+              joinRequestStatus: 'idle',
+              errorCode: 'MULTIPLE_HOSTS_SELECT_ONE',
+            }));
+            return;
+          }
+          hostCode = available[0].code;
+        }
+
+        if (!hostCode) {
+          setState((prev) => ({
+            ...prev,
+            joinRequestStatus: 'error',
+            errorCode: 'HOST_NOT_FOUND',
+          }));
+          return;
+        }
+
+        // Subscribe to host room updates before sending request so approval arrives instantaneously
+        if (wsRef.current?.readyState === WebSocket.OPEN && !targetOrigin) {
+          wsRef.current.send(JSON.stringify({ type: 'subscribe_lan_host', code: hostCode }));
+        }
+
+        const res = await fetch(
+          `${targetOrigin}/api/lan/hosts/${encodeURIComponent(hostCode)}/join-request`,
+          {
+            method: 'POST',
+            headers: buildLanHeaders(cleanName, true),
+            body: JSON.stringify({ playerName: cleanName }),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setState((prev) => ({
+            ...prev,
+            role: null,
+            transportMode: null,
+            status: 'setup',
+            joinRequestStatus: 'error',
+            errorCode: data.error || 'JOIN_REQUEST_FAILED',
+          }));
+          return;
+        }
+
+        const hostObj = data.host as DiscoverableLanHost | undefined;
+        setState((prev) => ({
+          ...prev,
+          transportMode: 'local_ws',
+          role: 'guest',
+          localColor: 'b',
+          remoteName: hostObj?.hostName ?? prev.remoteName,
+          timeControlId: hostObj?.timeControlId ?? prev.timeControlId,
+          hostingCode: hostCode,
+          status: 'pairing',
+          connectionState: 'connecting',
+          joinRequestStatus: 'waiting_approval',
+          errorCode: null,
+        }));
+
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          wsRef.current.send(JSON.stringify({ type: 'subscribe_lan_host', code: hostCode }));
+        }
+      } catch {
+        setState((prev) => ({
+          ...prev,
+          role: null,
+          transportMode: null,
+          status: 'setup',
+          joinRequestStatus: 'error',
+          errorCode: 'CONNECTION_FAILED',
+        }));
+      }
+    },
+    [buildLanHeaders]
+  );
+
+  const respondToJoinRequest = useCallback(
+    async (accepted: boolean) => {
+      const code = stateRef.current.hostingCode;
+      if (!code || stateRef.current.role !== 'host') return;
+      try {
+        const res = await fetch(`/api/lan/hosts/${encodeURIComponent(code)}/respond`, {
+          method: 'POST',
+          headers: buildLanHeaders(stateRef.current.localName, true),
+          body: JSON.stringify({ accepted }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setState((prev) => ({
+            ...prev,
+            errorCode: data.error || 'RESPOND_FAILED',
+          }));
+          return;
+        }
+        if (accepted && data.match) {
+          applyServerLanMatch(data.match as LanMatchRoom, true);
+        } else {
+          setState((prev) => ({
+            ...prev,
+            pendingJoinRequest: null,
+            connectionState: 'waiting_for_player',
+          }));
+        }
+      } catch {
+        setState((prev) => ({ ...prev, errorCode: 'CONNECTION_FAILED' }));
+      }
+    },
+    [applyServerLanMatch, buildLanHeaders]
+  );
+
+  // ---------------------------------------------------------------------------
+  // WebRTC QR Fallback Message Handler
+  // ---------------------------------------------------------------------------
   const handleIncomingMessage = useCallback(
     (msg: LanMessage) => {
       lastHeartbeatRef.current = Date.now();
@@ -232,7 +788,6 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
           if (cur.status !== 'playing') return;
           const chess = new Chess(cur.fen);
           const expectedTurn = chess.turn();
-          // Reject out-of-turn remote moves
           if (expectedTurn === cur.localColor) return;
           if (msg.ply !== cur.moves.length + 1) return;
 
@@ -427,9 +982,9 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
     [handleIncomingMessage, setPaused]
   );
 
-  // Heartbeat & host periodic clock sync
+  // Heartbeat & host periodic clock sync (WebRTC QR mode only)
   useEffect(() => {
-    if (state.status !== 'playing') return;
+    if (state.status !== 'playing' || state.transportMode !== 'webrtc_qr') return;
     const id = window.setInterval(() => {
       peerRef.current?.send({
         type: 'heartbeat',
@@ -449,7 +1004,7 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
       }
     }, 3000);
     return () => window.clearInterval(id);
-  }, [state.status, clock.whiteMs, clock.blackMs, clock.activeColor, clock.paused]);
+  }, [state.status, state.transportMode, clock.whiteMs, clock.blackMs, clock.activeColor, clock.paused]);
 
   const startHosting = async (params: {
     playerName: string;
@@ -469,6 +1024,7 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
 
     setState((p) => ({
       ...p,
+      transportMode: 'webrtc_qr',
       role: 'host',
       localName: cleanName,
       localColor: hostColor,
@@ -498,6 +1054,7 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
 
     setState((p) => ({
       ...p,
+      transportMode: 'webrtc_qr',
       role: 'guest',
       localName: cleanName,
       status: 'pairing',
@@ -524,15 +1081,71 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
     }
   };
 
-  const makeLanMove = (from: Square, to: Square, promotion?: 'q' | 'r' | 'b' | 'n'): boolean => {
-    if (state.status !== 'playing') return false;
-    const chess = new Chess(state.fen);
-    if (chess.turn() !== state.localColor) return false;
+  const postLocalWsAction = useCallback(
+    async (action: Record<string, unknown>) => {
+      const matchId = stateRef.current.lanMatchId;
+      if (!matchId) return false;
+      try {
+        const res = await fetch(
+          `${stateRef.current.targetOrigin}/api/lan/matches/${encodeURIComponent(matchId)}/action`,
+          {
+            method: 'POST',
+            headers: buildLanHeaders(stateRef.current.localName, true),
+            body: JSON.stringify(action),
+          }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) return false;
+        if (data.rematchMatch) {
+          applyServerLanMatch(data.rematchMatch as LanMatchRoom, true);
+        } else if (data.match) {
+          applyServerLanMatch(data.match as LanMatchRoom, false);
+        }
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [applyServerLanMatch, buildLanHeaders]
+  );
 
-    const outcome = tryMakeMove(state.fen, from, to, promotion);
+  const makeLanMove = (from: Square, to: Square, promotion?: 'q' | 'r' | 'b' | 'n'): boolean => {
+    const cur = stateRef.current;
+    if (cur.status !== 'playing') return false;
+    const chess = new Chess(cur.fen);
+    if (chess.turn() !== cur.localColor) return false;
+
+    const outcome = tryMakeMove(cur.fen, from, to, promotion);
     if (!outcome.valid || !outcome.record) return false;
 
-    recordMove(state.localColor, outcome.record.ply);
+    if (cur.transportMode === 'local_ws' && cur.lanMatchId) {
+      // Optimistic local clock & move update, synced immediately with server authoritative state
+      recordMove(cur.localColor, outcome.record.ply);
+      setState((p) => ({
+        ...p,
+        fen: outcome.nextFen,
+        moves: [...p.moves, outcome.record!],
+        lastMove: { from, to },
+        incomingDrawOffer: false,
+        outgoingDrawOffer: false,
+      }));
+      void fetch(
+        `${cur.targetOrigin}/api/lan/matches/${encodeURIComponent(cur.lanMatchId)}/move`,
+        {
+          method: 'POST',
+          headers: buildLanHeaders(cur.localName, true),
+          body: JSON.stringify({ from, to, promotion }),
+        }
+      )
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (d?.match) applyServerLanMatch(d.match as LanMatchRoom, false);
+        })
+        .catch(() => undefined);
+      return true;
+    }
+
+    recordMove(cur.localColor, outcome.record.ply);
 
     peerRef.current?.send({
       type: 'move',
@@ -572,6 +1185,12 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
     const clean = sanitizeMatchChatText(rawText);
     if (!clean) return false;
     const id = `lan-chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+      void postLocalWsAction({ type: 'chat', id, text: clean });
+      return true;
+    }
+
     const sent = peerRef.current?.send({
       type: 'chat_message',
       id,
@@ -598,6 +1217,12 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
     const reaction = resolveReactionById(reactionId);
     if (!reaction) return false;
     const id = `lan-emoji-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+      void postLocalWsAction({ type: 'emoji', id, reactionId: reaction.id });
+      return true;
+    }
+
     const sent = peerRef.current?.send({
       type: 'emoji_reaction',
       id,
@@ -625,6 +1250,10 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
   };
 
   const resignLan = () => {
+    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+      void postLocalWsAction({ type: 'resign' });
+      return;
+    }
     peerRef.current?.send({ type: 'resign', fromColor: state.localColor });
     const winner: Exclude<GameResult, '*'> = state.localColor === 'w' ? '0-1' : '1-0';
     endMatch('host_broadcast', winner, 'resignation');
@@ -632,15 +1261,27 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
 
   const abortLan = () => {
     if (state.moves.length > 2) return;
+    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+      void postLocalWsAction({ type: 'abort' });
+      return;
+    }
     endMatch('host_broadcast', '1/2-1/2', 'aborted');
   };
 
   const offerDrawLan = () => {
+    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+      void postLocalWsAction({ type: 'draw_offer' });
+      return;
+    }
     peerRef.current?.send({ type: 'draw_offer', fromColor: state.localColor });
     setState((p) => ({ ...p, outgoingDrawOffer: true }));
   };
 
   const respondDrawLan = (accepted: boolean) => {
+    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+      void postLocalWsAction({ type: 'draw_response', accepted });
+      return;
+    }
     peerRef.current?.send({ type: 'draw_response', accepted });
     if (accepted) {
       endMatch('host_broadcast', '1/2-1/2', 'draw_agreement');
@@ -650,11 +1291,19 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
   };
 
   const requestRematchLan = () => {
+    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+      void postLocalWsAction({ type: 'rematch_request' });
+      return;
+    }
     peerRef.current?.send({ type: 'rematch_request', fromColor: state.localColor });
     setState((p) => ({ ...p, outgoingRematch: true }));
   };
 
   const respondRematchLan = (accepted: boolean) => {
+    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+      void postLocalWsAction({ type: 'rematch_response', accepted });
+      return;
+    }
     peerRef.current?.send({ type: 'rematch_response', accepted });
     if (accepted && state.role === 'host') {
       const swapped: PlayerColor = state.localColor === 'w' ? 'b' : 'w';
@@ -691,20 +1340,34 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
   };
 
   const leaveLanRoom = useCallback(() => {
+    const cur = stateRef.current;
+    if (cur.role === 'host' && cur.hostingCode && cur.status === 'pairing') {
+      void fetch(`/api/lan/hosts/${encodeURIComponent(cur.hostingCode)}`, {
+        method: 'DELETE',
+        headers: buildLanHeaders(cur.localName),
+      }).catch(() => undefined);
+    }
     peerRef.current?.close();
     peerRef.current = null;
     setPaused(true);
     setState((p) => ({
       ...p,
+      transportMode: null,
       role: null,
       connectionState: 'idle',
       status: 'setup',
       offerCode: '',
       answerCode: '',
+      hostingCode: null,
+      hostingUrls: [],
+      pendingJoinRequest: null,
+      joinRequestStatus: 'idle',
+      lanMatchId: null,
+      targetOrigin: '',
       errorCode: null,
       opponentDisconnected: false,
     }));
-  }, [setPaused]);
+  }, [buildLanHeaders, setPaused]);
 
   useEffect(() => {
     return () => {
@@ -715,6 +1378,10 @@ export function useLanGame(onGameCompleted?: (summary: GameSummary) => void) {
   return {
     state,
     clock,
+    refreshDiscoveredHosts,
+    createLocalHostGame,
+    sendJoinHostRequest,
+    respondToJoinRequest,
     startHosting,
     joinWithOffer,
     completeHostPairing,

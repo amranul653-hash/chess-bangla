@@ -7,10 +7,13 @@ export function toBengaliDigits(value: number | string): string {
 }
 
 export function formatBoardLevelLabel(
-  mode: 'local' | 'lan' | 'online' | 'computer' | 'saved',
+  mode: 'hub' | 'local' | 'lan' | 'online' | 'computer' | 'coach' | 'saved',
   difficulty: ComputerDifficulty,
   language: 'bn' | 'en'
 ): string {
+  if (mode === 'coach') {
+    return language === 'bn' ? 'চেস কোচ · কৌশলগত পর্যালোচনা' : 'CHESS COACH · TACTICAL';
+  }
   if (mode === 'computer') {
     if (difficulty === 'medium') {
       return language === 'bn' ? 'মাধ্যমিক স্তর' : 'INTERMEDIATE LEVEL';

@@ -18,6 +18,8 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
   const uid = useId().replace(/:/g, '');
   const isWhite = color === 'w';
   const isModern = theme === 'modern';
+  const isWood = theme === 'wood';
+  const isOutline = theme === 'outline';
 
   const sphereId = `cb-sph-${uid}`;
   const bodyId = `cb-bdy-${uid}`;
@@ -26,13 +28,39 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
   const castShadowId = `cb-csh-${uid}`;
   const contactShadowId = `cb-ao-${uid}`;
 
-  // Crisp silhouette edge separation against both light maple & dark walnut squares
-  const rimStroke = isWhite ? '#4C351D' : '#050608';
+  // Crisp silhouette edge separation against both light & dark squares
+  const rimStroke = isOutline
+    ? isWhite
+      ? '#1E1D1B'
+      : '#E5E3DF'
+    : isWood
+    ? isWhite
+      ? '#5C3718'
+      : '#160B04'
+    : isWhite
+    ? '#4C351D'
+    : '#050608';
   const outerHaloStroke = isWhite ? 'rgba(42,24,10,0.22)' : 'rgba(226,232,240,0.16)';
-  const ringSheen = isWhite ? 'rgba(255,255,255,0.95)' : 'rgba(216,224,238,0.42)';
-  const ringSpecular = isWhite ? 'rgba(255,255,255,0.98)' : 'rgba(235,241,252,0.52)';
-  const ringDark = isWhite ? 'rgba(94,64,32,0.72)' : 'rgba(0,0,0,0.9)';
-  const strokeW = isModern ? 1.45 : 1.25;
+  const ringSheen = isOutline
+    ? isWhite
+      ? 'rgba(30,29,27,0.45)'
+      : 'rgba(255,255,255,0.45)'
+    : isWhite
+    ? 'rgba(255,255,255,0.95)'
+    : 'rgba(216,224,238,0.42)';
+  const ringSpecular = isOutline
+    ? 'rgba(255,255,255,0.22)'
+    : isWhite
+    ? 'rgba(255,255,255,0.98)'
+    : 'rgba(235,241,252,0.52)';
+  const ringDark = isOutline
+    ? isWhite
+      ? '#2C2A27'
+      : '#CFCBC3'
+    : isWhite
+    ? 'rgba(94,64,32,0.72)'
+    : 'rgba(0,0,0,0.9)';
+  const strokeW = isOutline ? 2.15 : isModern ? 1.45 : 1.25;
 
   return (
     <svg
@@ -43,7 +71,35 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
       <defs>
         {/* 3D Overhead-Left Spherical / Domed Highlight */}
         <radialGradient id={sphereId} cx="32%" cy="24%" r="72%">
-          {isWhite ? (
+          {isOutline ? (
+            isWhite ? (
+              <>
+                <stop offset="0%" stopColor="#FAF8F4" />
+                <stop offset="100%" stopColor="#ECE9E2" />
+              </>
+            ) : (
+              <>
+                <stop offset="0%" stopColor="#262522" />
+                <stop offset="100%" stopColor="#1A1917" />
+              </>
+            )
+          ) : isWood ? (
+            isWhite ? (
+              <>
+                <stop offset="0%" stopColor="#FFF5DF" />
+                <stop offset="35%" stopColor="#E9C790" />
+                <stop offset="78%" stopColor="#C89B5B" />
+                <stop offset="100%" stopColor="#9C6F38" />
+              </>
+            ) : (
+              <>
+                <stop offset="0%" stopColor="#85512D" />
+                <stop offset="35%" stopColor="#5E351A" />
+                <stop offset="78%" stopColor="#3B1E0C" />
+                <stop offset="100%" stopColor="#220F05" />
+              </>
+            )
+          ) : isWhite ? (
             <>
               <stop offset="0%" stopColor="#FFFFFF" />
               <stop offset="22%" stopColor="#FFFDF7" />
@@ -64,7 +120,33 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
 
         {/* Turned Cylindrical Lathe Shading (lit from upper-left) */}
         <linearGradient id={bodyId} x1="10%" y1="8%" x2="90%" y2="88%">
-          {isWhite ? (
+          {isOutline ? (
+            isWhite ? (
+              <>
+                <stop offset="0%" stopColor="#FAF8F4" />
+                <stop offset="100%" stopColor="#E6E2DA" />
+              </>
+            ) : (
+              <>
+                <stop offset="0%" stopColor="#2A2926" />
+                <stop offset="100%" stopColor="#1B1A18" />
+              </>
+            )
+          ) : isWood ? (
+            isWhite ? (
+              <>
+                <stop offset="0%" stopColor="#FCECD0" />
+                <stop offset="45%" stopColor="#DCAC70" />
+                <stop offset="100%" stopColor="#9C6D38" />
+              </>
+            ) : (
+              <>
+                <stop offset="0%" stopColor="#7C4B28" />
+                <stop offset="45%" stopColor="#4F2B14" />
+                <stop offset="100%" stopColor="#241005" />
+              </>
+            )
+          ) : isWhite ? (
             <>
               <stop offset="0%" stopColor="#FFFDF9" />
               <stop offset="26%" stopColor="#F9EFE0" />
@@ -85,7 +167,33 @@ export const ChessPieceSvg: React.FC<ChessPieceSvgProps> = ({
 
         {/* Circular Plinth Base Shading */}
         <linearGradient id={baseId} x1="0%" y1="0%" x2="100%" y2="10%">
-          {isWhite ? (
+          {isOutline ? (
+            isWhite ? (
+              <>
+                <stop offset="0%" stopColor="#E6E2DA" />
+                <stop offset="100%" stopColor="#F5F2EB" />
+              </>
+            ) : (
+              <>
+                <stop offset="0%" stopColor="#1B1A18" />
+                <stop offset="100%" stopColor="#2A2926" />
+              </>
+            )
+          ) : isWood ? (
+            isWhite ? (
+              <>
+                <stop offset="0%" stopColor="#B8874E" />
+                <stop offset="35%" stopColor="#F5D9A6" />
+                <stop offset="100%" stopColor="#8E5F2D" />
+              </>
+            ) : (
+              <>
+                <stop offset="0%" stopColor="#2D1508" />
+                <stop offset="35%" stopColor="#774725" />
+                <stop offset="100%" stopColor="#1D0C04" />
+              </>
+            )
+          ) : isWhite ? (
             <>
               <stop offset="0%" stopColor="#C5A67B" />
               <stop offset="26%" stopColor="#FFFDF7" />

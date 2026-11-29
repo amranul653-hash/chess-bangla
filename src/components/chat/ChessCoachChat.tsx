@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import {
   Bot,
   Loader2,
@@ -93,6 +94,8 @@ const STARTER_PROMPTS = {
 
 export const ChessCoachChat: React.FC = () => {
   const { language, user } = useApp();
+  const location = useLocation();
+  const isOnPlayRoute = location.pathname.startsWith('/play');
   const [open, setOpen] = useState(false);
   const [roleId, setRoleId] = useState<CoachRoleId>('general');
   const [input, setInput] = useState('');
@@ -226,7 +229,11 @@ export const ChessCoachChat: React.FC = () => {
   };
 
   return (
-    <div className="fixed bottom-32 lg:bottom-6 right-4 sm:right-6 z-40">
+    <div
+      className={`fixed ${
+        isOnPlayRoute ? 'bottom-32' : 'bottom-[11.25rem]'
+      } lg:bottom-6 right-4 sm:right-6 z-40 transition-all`}
+    >
       {!open ? (
         <button
           type="button"

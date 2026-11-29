@@ -13,6 +13,15 @@ export interface OfflineLanGameModalProps {
   lan: LanGameState;
   defaultDisplayName?: string;
   initialMode?: LanSetupMode;
+  initialTimeControlId?: TimeControlId;
+  initialHostCode?: string | null;
+  onCreateLocalHost: (params: {
+    playerName: string;
+    timeControlId: TimeControlId;
+  }) => void;
+  onSendJoinRequest: (targetOrCode: string, playerName: string) => void;
+  onRespondJoinRequest: (accepted: boolean) => void;
+  onRefreshHosts: () => void;
   onStartHost: (params: {
     playerName: string;
     colorPref: 'w' | 'b' | 'random';
@@ -29,6 +38,12 @@ export const OfflineLanGameModal: React.FC<OfflineLanGameModalProps> = ({
   lan,
   defaultDisplayName,
   initialMode = 'host',
+  initialTimeControlId = '10m',
+  initialHostCode = null,
+  onCreateLocalHost,
+  onSendJoinRequest,
+  onRespondJoinRequest,
+  onRefreshHosts,
   onStartHost,
   onJoinOffer,
   onCompleteHost,
@@ -45,8 +60,8 @@ export const OfflineLanGameModal: React.FC<OfflineLanGameModalProps> = ({
 
   const titleText =
     language === 'bn'
-      ? `অফলাইন LAN ১ বনাম ১ — ${t.play.modes.lan}`
-      : `Offline LAN 1v1 — ${t.play.modes.lan}`;
+      ? `অফলাইন LAN / হটস্পট — ${t.play.modes.lan}`
+      : `Local Hotspot / Wi-Fi 1v1 — ${t.play.modes.lan}`;
 
   return (
     <Modal
@@ -66,14 +81,14 @@ export const OfflineLanGameModal: React.FC<OfflineLanGameModalProps> = ({
           </div>
 
           {lan.role && (
-            <span className="px-2 py-0.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 text-[11px] font-mono uppercase">
+            <span className="text-[11px] font-mono uppercase text-emerald-400">
               {lan.role === 'host'
                 ? language === 'bn'
-                  ? 'হোস্ট মোড'
-                  : 'Host Mode'
+                  ? 'হোস্ট (সাদা)'
+                  : 'Host (White)'
                 : language === 'bn'
-                ? 'জয়েন মোড'
-                : 'Join Mode'}
+                ? 'অতিথি (কালো)'
+                : 'Joiner (Black)'}
             </span>
           )}
         </div>
@@ -82,7 +97,13 @@ export const OfflineLanGameModal: React.FC<OfflineLanGameModalProps> = ({
           lan={lan}
           embedded
           initialMode={initialMode}
+          initialTimeControlId={initialTimeControlId}
+          initialHostCode={initialHostCode}
           defaultDisplayName={defaultDisplayName}
+          onCreateLocalHost={onCreateLocalHost}
+          onSendJoinRequest={onSendJoinRequest}
+          onRespondJoinRequest={onRespondJoinRequest}
+          onRefreshHosts={onRefreshHosts}
           onStartHost={onStartHost}
           onJoinOffer={onJoinOffer}
           onCompleteHost={onCompleteHost}
@@ -93,8 +114,8 @@ export const OfflineLanGameModal: React.FC<OfflineLanGameModalProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800 text-[11px] text-slate-500 dark:text-slate-400">
             <span>
               {language === 'bn'
-                ? 'ম্যাচ শুরু হওয়ার সাথে সাথে এই মোডাল স্বয়ংক্রিয়ভাবে বন্ধ হয়ে বোর্ড খুলবে।'
-                : 'This modal closes automatically once pairing finishes and the board opens.'}
+                ? 'ম্যাচ শুরু হওয়ার সাথে সাথে এই মোডাল স্বয়ংক্রিয়ভাবে বন্ধ হয়ে ৩ডি বোর্ড খুলবে।'
+                : 'This modal closes automatically once accepted and the 3D chessboard opens.'}
             </span>
             <button
               type="button"
@@ -109,4 +130,3 @@ export const OfflineLanGameModal: React.FC<OfflineLanGameModalProps> = ({
     </Modal>
   );
 };
-

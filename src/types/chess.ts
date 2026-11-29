@@ -2,9 +2,11 @@ export type Language = 'bn' | 'en';
 
 export type ThemeMode = 'dark' | 'light' | 'system';
 
-export type BoardTheme = 'classic' | 'emerald' | 'midnight';
+export type BoardTheme = 'classic' | 'emerald' | 'midnight' | 'tournament' | 'walnut' | 'marble';
 
-export type PieceTheme = 'standard' | 'modern';
+export type PieceTheme = 'standard' | 'modern' | 'wood' | 'outline';
+
+export type SoundPack = 'default' | 'wood' | 'metal';
 
 export type PlanTier = 'free' | 'pro' | 'master';
 
@@ -248,6 +250,7 @@ export interface AppSettings {
   showCoordinates: boolean;
   showLegalDots: boolean;
   soundEnabled: boolean;
+  soundPack?: SoundPack;
   devPreviewPlan?: PlanTier;
 }
 

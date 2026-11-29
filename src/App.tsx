@@ -36,15 +36,15 @@ class AppErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBou
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex flex-col items-center justify-center bg-[#080E1A] text-slate-100 px-6 text-center space-y-4">
+        <div className="min-h-screen flex flex-col items-center justify-center bg-[#262522] text-[#F1EFEA] px-6 text-center space-y-4">
           <h1 className="text-xl font-extrabold">Chess বাংলা — সাময়িক ত্রুটি</h1>
-          <p className="text-sm text-slate-400 max-w-md">
+          <p className="text-sm text-[#9E9B95] max-w-md">
             অনুগ্রহ করে পৃষ্ঠাটি পুনরায় লোড করুন। আপনার সংরক্ষিত লোকাল ডেটা নিরাপদ রয়েছে।
           </p>
           <button
             type="button"
             onClick={() => window.location.assign('/')}
-            className="px-5 py-2.5 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm"
+            className="cb-btn-green px-5 py-2.5 rounded-xl font-bold text-sm"
           >
             হোমে ফিরুন / Reload
           </button>

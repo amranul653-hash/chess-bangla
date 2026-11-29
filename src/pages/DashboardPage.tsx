@@ -3,29 +3,20 @@ import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   BookOpen,
-  Bot,
-  Clock,
   Crown,
   Flame,
   Gamepad2,
-  Globe,
   Puzzle,
   Sparkles,
   Trophy,
-  Wifi,
 } from 'lucide-react';
 import { useApp } from '../lib/i18n/useTranslation';
-import { ArenaChessBoard } from '../components/chess/ArenaChessBoard';
-import { PUZZLES_DATA } from '../data/puzzles';
-import { getDailyPuzzleIndex } from '../lib/chess/puzzles';
 import { getLevelForXp } from '../config/xp';
-import { formatResultReasonLabel, listOfflineMatches } from '../lib/storage/offlineMatchStorage';
 import { resolveGreetingName } from '../lib/auth/userProfileHelpers';
 import { UserAvatar } from '../components/ui/GoogleBrandIcon';
 
 export const DashboardPage: React.FC = () => {
-  const { t, language, progress, settings, user } = useApp();
-  const recentOfflineMatches = listOfflineMatches().slice(0, 2);
+  const { t, language, progress, user } = useApp();
 
   const dailyGoalTarget = 15;
   const dailyDone = Math.min(dailyGoalTarget, progress.dailyPracticeMinutes);
@@ -38,18 +29,16 @@ export const DashboardPage: React.FC = () => {
     return n >= 1 && n <= 12;
   }).length;
 
-  const dailyEligible = PUZZLES_DATA.filter((p) => p.isPublished && p.isDailyEligible);
-  const dailyPuzzle = dailyEligible[getDailyPuzzleIndex(dailyEligible.length)] ?? PUZZLES_DATA[0];
   const levelInfo = getLevelForXp(progress.xp);
 
   const playerName = resolveGreetingName(user, t.guestPlayer);
 
   return (
-    <div className="space-y-6">
-      {/* Top Row: Welcome + Daily Goal Ring & Continue Learning */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <section className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B] p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-6">
-          <div className="space-y-2 max-w-lg">
+    <div className="space-y-5">
+      {/* Top Grid: Welcome & Continue Learning */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+        <section className="order-1 lg:order-1 lg:col-span-7 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B] p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-5">
+          <div className="space-y-2.5 max-w-lg">
             <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
               {!user.isGuest && (
                 <UserAvatar
@@ -75,28 +64,15 @@ export const DashboardPage: React.FC = () => {
                 ? `${t.brandName}-তে আজকের অনুশীলন শুরু করুন। ${t.dashboard.welcomeSubtext}`
                 : `Start today's chess session on ${t.brandName}. ${t.dashboard.welcomeSubtext}`}
             </p>
-            <div className="pt-2 flex flex-wrap items-center gap-3">
+            <div className="pt-1">
               <Link
                 to="/play"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-colors"
+                data-testid="home-play-btn"
+                className="inline-flex items-center justify-center gap-2 px-6 py-2.5 min-h-[44px] rounded-xl bg-[#81B64C] hover:bg-[#8EC457] active:translate-y-[2px] border-b-[4px] border-[#4E7827] active:border-b-[2px] text-white font-extrabold text-sm tracking-wide shadow-[0_6px_16px_rgba(0,0,0,0.28)] transition-all whitespace-nowrap shrink-0"
               >
-                <Gamepad2 className="w-4 h-4" />
-                <span>{t.dashboard.localGame}</span>
-              </Link>
-              <Link
-                to="/play?mode=online"
-                data-testid="dashboard-online-play-btn"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-cyan-500/45 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-400 text-sm font-bold transition-colors"
-              >
-                <Globe className="w-4 h-4" />
-                <span>{language === 'bn' ? 'অনলাইন ১ বনাম ১' : 'Online 1v1'}</span>
-              </Link>
-              <Link
-                to="/play?mode=lan"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:border-emerald-500/50 text-sm font-semibold transition-colors"
-              >
-                <Wifi className="w-4 h-4 text-emerald-500" />
-                <span>{t.dashboard.offlineLan}</span>
+                <Gamepad2 className="w-4 h-4 shrink-0" />
+                <span>{language === 'bn' ? 'খেলুন' : 'Play'}</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
               </Link>
             </div>
           </div>
@@ -141,7 +117,7 @@ export const DashboardPage: React.FC = () => {
         </section>
 
         {/* Continue Learning Card */}
-        <section className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B] p-6 flex flex-col justify-between gap-4">
+        <section className="order-2 lg:order-2 lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B] p-5 sm:p-6 flex flex-col justify-between gap-4">
           <div>
             <div className="flex items-center justify-between text-xs font-semibold text-amber-500">
               <span className="inline-flex items-center gap-1.5">
@@ -165,12 +141,13 @@ export const DashboardPage: React.FC = () => {
           </div>
           <Link
             to="/learn"
-            className="inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-sm font-semibold transition-colors"
+            className="inline-flex items-center justify-center gap-2 py-2.5 px-4 min-h-[44px] rounded-xl bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white text-sm font-semibold transition-colors whitespace-nowrap"
           >
             <span>{t.dashboard.resumeBtn}</span>
-            <ArrowRight className="w-4 h-4" />
+            <ArrowRight className="w-4 h-4 shrink-0" />
           </Link>
         </section>
+
       </div>
 
       {/* Progress KPI Row */}
@@ -224,147 +201,12 @@ export const DashboardPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Bottom Row: Quick Play, Daily Puzzle, Recent Activity & Upsell */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Quick Play */}
-        <section className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B] p-6 space-y-4">
-          <h2 className="text-lg font-bold">{t.dashboard.quickPlayTitle}</h2>
-          <div className="grid grid-cols-2 gap-3">
-            <Link
-              to="/play?mode=online"
-              className="p-3.5 rounded-xl border border-cyan-500/30 bg-cyan-500/5 hover:border-cyan-400 transition-colors flex flex-col gap-1 col-span-2"
-            >
-              <div className="flex items-center justify-between">
-                <Globe className="w-4 h-4 text-cyan-400" />
-                <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-400">
-                  {language === 'bn' ? 'লাইভ' : 'Live'}
-                </span>
-              </div>
-              <span className="text-sm font-bold">
-                {language === 'bn' ? 'অনলাইন ১ বনাম ১' : 'Online 1v1'}
-              </span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                {language === 'bn'
-                  ? 'কুইক ম্যাচ, ওপেন চ্যালেঞ্জ ও প্রাইভেট রুম লিংক'
-                  : 'Quick Match, Open Challenges & Private Room Link'}
-              </span>
-            </Link>
-            <Link
-              to="/play?mode=local&tc=10m"
-              className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] hover:border-emerald-500/50 transition-colors flex flex-col gap-1"
-            >
-              <Clock className="w-4 h-4 text-emerald-500" />
-              <span className="text-sm font-bold">10 min</span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">{t.dashboard.localGame}</span>
-            </Link>
-            <Link
-              to="/play?mode=local&tc=5m"
-              className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] hover:border-emerald-500/50 transition-colors flex flex-col gap-1"
-            >
-              <Clock className="w-4 h-4 text-amber-400" />
-              <span className="text-sm font-bold">5 min</span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">{t.dashboard.localGame}</span>
-            </Link>
-            <Link
-              to="/play?mode=lan"
-              className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] hover:border-emerald-500/50 transition-colors flex flex-col gap-1"
-            >
-              <Wifi className="w-4 h-4 text-cyan-400" />
-              <span className="text-sm font-bold">{t.dashboard.offlineLan}</span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">Wi‑Fi / Hotspot</span>
-            </Link>
-            <Link
-              to="/play?mode=computer"
-              className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] hover:border-emerald-500/50 transition-colors flex flex-col gap-1"
-            >
-              <Bot className="w-4 h-4 text-emerald-400" />
-              <span className="text-sm font-bold">{t.dashboard.vsComputer}</span>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400">Easy · Med · Hard</span>
-            </Link>
-          </div>
-
-          {/* Recent Activity */}
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                {t.dashboard.recentActivityTitle}
-              </h3>
-              <Link
-                to="/play?mode=saved"
-                className="text-[11px] font-semibold text-emerald-500 hover:underline"
-              >
-                {language === 'bn' ? 'ম্যাচ ইতিহাস' : 'Match History'}
-              </Link>
-            </div>
-            <div className="space-y-2 text-xs text-slate-600 dark:text-slate-300">
-              {recentOfflineMatches.map((match) => (
-                <Link
-                  key={match.id}
-                  to={`/play?mode=saved&replay=${encodeURIComponent(match.id)}`}
-                  className="flex items-center justify-between gap-2 hover:text-emerald-400 transition-colors"
-                >
-                  <span className="truncate">
-                    {match.whiteName} vs {match.blackName} ({formatResultReasonLabel(match.reason, language)})
-                  </span>
-                  <span className="text-emerald-500 font-mono font-bold shrink-0">{match.result}</span>
-                </Link>
-              ))}
-              <div className="flex items-center justify-between">
-                <span>
-                  {language === 'bn'
-                    ? 'পাঠ ৩: মন্ত্রী (Queen) সম্পন্ন হয়েছে'
-                    : 'Completed Lesson 3: The Queen'}
-                </span>
-                <span className="text-emerald-500 font-semibold tabular-nums">+30 XP</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>
-                  {language === 'bn'
-                    ? 'দৈনিক অনুশীলন ধারা সক্রিয়'
-                    : 'Practice streak active'}
-                </span>
-                <span className="text-amber-400 font-semibold tabular-nums">
-                  {progress.currentStreak} {t.dashboard.daysUnit}
-                </span>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Daily Puzzle Preview */}
-        <section className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B] p-6 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold">{t.dashboard.dailyPuzzleTitle}</h2>
-            <span className="text-xs font-semibold text-emerald-500">
-              {t.dashboard.difficultyBeginner}
-            </span>
-          </div>
-          <div className="max-w-[230px] mx-auto">
-            <ArenaChessBoard
-              fen={dailyPuzzle.fen}
-              boardTheme={settings.boardTheme}
-              pieceTheme={settings.pieceTheme}
-              showCoordinates={false}
-              interactive={false}
-              ariaLabel="Daily puzzle preview board"
-            />
-          </div>
-          <div className="text-center">
-            <div className="text-sm font-semibold">
-              {language === 'bn' ? dailyPuzzle.titleBn : dailyPuzzle.titleEn}
-            </div>
-            <Link
-              to="/puzzles"
-              className="mt-3 inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors"
-            >
-              <Puzzle className="w-4 h-4" />
-              <span>{t.dashboard.solvePuzzleBtn}</span>
-            </Link>
-          </div>
-        </section>
-
-        {/* Subtle Premium Upsell */}
-        <section className="lg:col-span-3 rounded-2xl border border-amber-500/30 bg-gradient-to-b from-amber-500/10 to-transparent p-6 space-y-4">
+      {/* Bottom Row: Premium Upsell */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        <section
+          data-testid="home-premium-section"
+          className="lg:col-span-3 rounded-2xl border border-amber-500/30 bg-gradient-to-b from-amber-500/10 to-transparent p-6 space-y-4"
+        >
           <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center">
             <Trophy className="w-5 h-5" />
           </div>
@@ -376,9 +218,10 @@ export const DashboardPage: React.FC = () => {
           </p>
           <Link
             to="/premium"
-            className="inline-flex items-center justify-center gap-2 w-full py-2.5 rounded-xl border border-amber-500/50 text-amber-400 hover:bg-amber-500/10 font-bold text-sm transition-colors"
+            data-testid="home-view-plans-btn"
+            className="inline-flex items-center justify-center gap-2 w-full py-2.5 min-h-[44px] rounded-xl border border-amber-500/50 text-amber-400 hover:bg-amber-500/10 font-bold text-sm transition-colors whitespace-nowrap"
           >
-            <Crown className="w-4 h-4" />
+            <Crown className="w-4 h-4 shrink-0" />
             <span>{t.dashboard.upsellBtn}</span>
           </Link>
         </section>

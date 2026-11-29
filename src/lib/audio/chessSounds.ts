@@ -250,6 +250,7 @@ export interface PlaySoundOptions {
   contextOverride?: AudioContext;
   bypassCooldown?: boolean;
   withCaptureImpact?: boolean;
+  soundPack?: 'default' | 'wood' | 'metal';
 }
 
 export function playChessSound(
@@ -270,13 +271,15 @@ export function playChessSound(
   try {
     const t = ctx.currentTime;
     const out = getMasterOutputNode(ctx);
+    const pack = options.soundPack ?? 'default';
+    const pitchMult = pack === 'wood' ? 0.88 : pack === 'metal' ? 1.38 : 1;
 
     switch (event) {
       case 'move': {
         // Warm tournament wooden piece placement + hollow board thump
-        playNoiseBurst(ctx, out, t, 0.042, 1650, 'bandpass', 0.14, 1.3);
-        playTone(ctx, out, t, 240, 105, 0.068, 'triangle', 0.21);
-        playTone(ctx, out, t, 145, 78, 0.075, 'sine', 0.16);
+        playNoiseBurst(ctx, out, t, 0.042, 1650 * pitchMult, 'bandpass', 0.14, pack === 'metal' ? 2.4 : 1.3);
+        playTone(ctx, out, t, 240 * pitchMult, 105 * pitchMult, 0.068, pack === 'metal' ? 'sine' : 'triangle', 0.21);
+        playTone(ctx, out, t, 145 * pitchMult, 78 * pitchMult, 0.075, 'sine', 0.16);
         return true;
       }
       case 'castle': {

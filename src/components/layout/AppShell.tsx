@@ -357,7 +357,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         </main>
 
         {/* Footer */}
-        <footer className="border-t border-slate-200 dark:border-slate-800/80 px-6 py-5 pb-48 lg:pb-5 text-xs text-slate-500 dark:text-slate-400">
+        <footer className="border-t border-slate-200 dark:border-slate-800/80 px-6 py-5 pb-56 lg:pb-5 text-xs text-slate-500 dark:text-slate-400">
           <div className="max-w-[1280px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="font-medium">{t.footerCredit}</div>
             <div className="flex flex-wrap items-center gap-4">
@@ -381,32 +381,46 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         </footer>
       </div>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Prominent 3D Tactile Green Play Button above Bottom Nav */}
+      {!location.pathname.startsWith('/play') && (
+        <Link
+          to="/play"
+          data-testid="mobile-floating-play-btn"
+          className="lg:hidden fixed bottom-[7.25rem] inset-x-0 mx-3 z-30 h-[52px] rounded-xl bg-[#81B64C] hover:bg-[#8EC457] active:translate-y-[2px] border-b-[4px] border-[#4E7827] active:border-b-[2px] shadow-[0_8px_22px_rgba(0,0,0,0.48)] flex items-center justify-center text-white font-extrabold text-lg tracking-wide transition-all"
+        >
+          {language === 'bn' ? 'খেলুন' : 'Play'}
+        </Link>
+      )}
+
+      {/* Mobile Bottom Navigation (Home, Learn, Puzzles, Progress only) */}
       <nav
         aria-label="Mobile quick navigation"
         data-testid="mobile-bottom-nav"
-        className="lg:hidden fixed bottom-10 inset-x-0 mx-3 z-30 h-16 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-white/90 dark:bg-[#0B1220]/90 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.45)] grid grid-cols-5 px-1"
+        className="lg:hidden fixed bottom-10 inset-x-0 mx-3 z-30 h-16 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-white/90 dark:bg-[#0B1220]/90 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.45)] grid grid-cols-4 px-1"
       >
-        {navItems.slice(0, 5).map((item) => {
-          const Icon = item.icon;
-          return (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.to === '/'}
-              className={({ isActive }) =>
-                `flex flex-col items-center justify-center gap-1 rounded-xl my-1 text-[11px] font-semibold transition-colors ${
-                  isActive
-                    ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
-                }`
-              }
-            >
-              <Icon className="w-4 h-4" />
-              <span className="truncate max-w-[68px]">{item.label}</span>
-            </NavLink>
-          );
-        })}
+        {navItems
+          .filter((item) => item.to !== '/play')
+          .slice(0, 4)
+          .map((item) => {
+            const Icon = item.icon;
+            return (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.to === '/'}
+                className={({ isActive }) =>
+                  `flex flex-col items-center justify-center gap-1 rounded-xl my-1 min-h-[44px] text-[11px] font-semibold transition-colors ${
+                    isActive
+                      ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`
+                }
+              >
+                <Icon className="w-4 h-4" />
+                <span className="truncate max-w-[74px]">{item.label}</span>
+              </NavLink>
+            );
+          })}
       </nav>
 
       {/* Mobile Slide-out Drawer */}

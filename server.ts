@@ -40,6 +40,23 @@ import {
   type OnlineGameRoom,
   type ServerUser,
 } from './src/lib/server/onlineStore';
+import {
+  applyLanMatchMove,
+  cancelLanHostSession,
+  createLanHostSession,
+  getDiscoverableLanHostsSnapshot,
+  handleLanMatchAction,
+  lanHosts,
+  lanMatches,
+  requestJoinLanHost,
+  respondToLanJoinRequest,
+  subscribeLanHostList,
+  subscribeLanHostRoom,
+  subscribeLanMatch,
+  sweepExpiredLanMatchClocks,
+  toDiscoverableLanHost,
+  type LanSocketEvent,
+} from './src/lib/server/lanStore';
 import { normalizeGuestPlayerId } from './src/lib/online/onlineMatchHelpers';
 import { TIME_CONTROLS } from './src/lib/chess/clock';
 import { INITIAL_ELO_RATING } from './src/config/analysis';
@@ -1281,6 +1298,220 @@ async function startServer() {
     res.json({ game });
   });
 
+  // ---------------------------------------------------------------------------
+  // Seamless Host & Join Local Multiplayer (Hotspot / Wi-Fi LAN)
+  // ---------------------------------------------------------------------------
+  app.use('/api/lan', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, x-cb-player-id, x-cb-player-name, x-cb-lan-peer-id'
+    );
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
+  function resolveLanActor(req: Request): { id: string; name: string } | null {
+    const peerHeader = req.headers['x-cb-lan-peer-id'];
+    const rawNameHeader = req.headers['x-cb-player-name'];
+    let decodedName = '';
+    if (typeof rawNameHeader === 'string' && rawNameHeader.trim()) {
+      try {
+        decodedName = decodeURIComponent(rawNameHeader.trim());
+      } catch {
+        decodedName = rawNameHeader.trim();
+      }
+    }
+    if (typeof peerHeader === 'string' && /^[a-zA-Z0-9:_-]{6,64}$/.test(peerHeader.trim())) {
+      return {
+        id: peerHeader.trim(),
+        name: decodedName.slice(0, 20) || 'Player',
+      };
+    }
+    const actor = resolveOnlineActor(req);
+    if (!actor) return null;
+    return { id: actor.id, name: decodedName.slice(0, 20) || actor.displayName };
+  }
+
+  app.get('/api/lan/hosts', (_req, res) => {
+    sweepExpiredLanMatchClocks();
+    res.json(getDiscoverableLanHostsSnapshot(PORT));
+  });
+
+  app.post('/api/lan/hosts', (req, res) => {
+    const actor = resolveLanActor(req);
+    if (!actor) {
+      res.status(401).json({ error: 'LAN peer identity required' });
+      return;
+    }
+    const schema = z.object({
+      playerName: z.string().trim().min(1).max(20).optional(),
+      timeControlId: z.enum(['10m', '5m', '3m', '15_10', 'unlimited']).default('10m'),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid host configuration' });
+      return;
+    }
+    const session = createLanHostSession({
+      hostPlayerId: actor.id,
+      hostName: parsed.data.playerName || actor.name,
+      timeControlId: parsed.data.timeControlId,
+    });
+    res.status(201).json({
+      host: toDiscoverableLanHost(session, PORT),
+      session,
+      ...getDiscoverableLanHostsSnapshot(PORT),
+    });
+  });
+
+  app.post('/api/lan/hosts/:code/join-request', (req, res) => {
+    const actor = resolveLanActor(req);
+    if (!actor) {
+      res.status(401).json({ error: 'LAN peer identity required' });
+      return;
+    }
+    const schema = z.object({
+      playerName: z.string().trim().min(1).max(20).optional(),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    const joinerName =
+      (parsed.success ? parsed.data.playerName : undefined) || actor.name || 'Player 2';
+    const outcome = requestJoinLanHost({
+      rawCode: req.params.code,
+      joinerPlayerId: actor.id,
+      joinerName,
+    });
+    if (!outcome.ok) {
+      res.status(outcome.statusCode).json({ error: outcome.error });
+      return;
+    }
+    res.json({ ok: true, host: toDiscoverableLanHost(outcome.session, PORT) });
+  });
+
+  app.post('/api/lan/hosts/:code/respond', (req, res) => {
+    const actor = resolveLanActor(req);
+    if (!actor) {
+      res.status(401).json({ error: 'LAN peer identity required' });
+      return;
+    }
+    const schema = z.object({ accepted: z.boolean() });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Missing accepted boolean' });
+      return;
+    }
+    const outcome = respondToLanJoinRequest({
+      rawCode: req.params.code,
+      hostPlayerId: actor.id,
+      accepted: parsed.data.accepted,
+    });
+    if (!outcome.ok) {
+      res.status(outcome.statusCode).json({ error: outcome.error });
+      return;
+    }
+    if (outcome.accepted) {
+      res.json({ ok: true, accepted: true, match: outcome.match });
+    } else {
+      res.json({ ok: true, accepted: false, host: toDiscoverableLanHost(outcome.session, PORT) });
+    }
+  });
+
+  app.delete('/api/lan/hosts/:code', (req, res) => {
+    const actor = resolveLanActor(req);
+    if (!actor) {
+      res.status(401).json({ error: 'LAN peer identity required' });
+      return;
+    }
+    const removed = cancelLanHostSession(req.params.code, actor.id);
+    res.json({ ok: removed });
+  });
+
+  app.get('/api/lan/matches/:id', (req, res) => {
+    sweepExpiredLanMatchClocks();
+    const match = lanMatches.get(req.params.id);
+    if (!match) {
+      res.status(404).json({ error: 'LAN match not found' });
+      return;
+    }
+    res.json({ match });
+  });
+
+  app.post('/api/lan/matches/:id/move', (req, res) => {
+    const actor = resolveLanActor(req);
+    if (!actor) {
+      res.status(401).json({ error: 'LAN peer identity required' });
+      return;
+    }
+    const schema = z.object({
+      from: z.string().regex(/^[a-h][1-8]$/),
+      to: z.string().regex(/^[a-h][1-8]$/),
+      promotion: z.enum(['q', 'r', 'b', 'n']).optional(),
+    });
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid move payload' });
+      return;
+    }
+    const outcome = applyLanMatchMove({
+      matchId: req.params.id,
+      playerId: actor.id,
+      from: parsed.data.from as any,
+      to: parsed.data.to as any,
+      promotion: parsed.data.promotion,
+    });
+    if (!outcome.ok) {
+      res.status(outcome.statusCode).json({ error: outcome.error });
+      return;
+    }
+    res.json({ match: outcome.match });
+  });
+
+  app.post('/api/lan/matches/:id/action', (req, res) => {
+    const actor = resolveLanActor(req);
+    if (!actor) {
+      res.status(401).json({ error: 'LAN peer identity required' });
+      return;
+    }
+    const schema = z.discriminatedUnion('type', [
+      z.object({ type: z.literal('resign') }),
+      z.object({ type: z.literal('abort') }),
+      z.object({ type: z.literal('draw_offer') }),
+      z.object({ type: z.literal('draw_response'), accepted: z.boolean() }),
+      z.object({ type: z.literal('rematch_request') }),
+      z.object({ type: z.literal('rematch_response'), accepted: z.boolean() }),
+      z.object({
+        type: z.literal('chat'),
+        id: z.string().max(64).default(''),
+        text: z.string().min(1).max(240),
+      }),
+      z.object({
+        type: z.literal('emoji'),
+        id: z.string().max(64).default(''),
+        reactionId: z.string().min(1).max(32),
+      }),
+    ]);
+    const parsed = schema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid LAN match action' });
+      return;
+    }
+    const outcome = handleLanMatchAction({
+      matchId: req.params.id,
+      playerId: actor.id,
+      action: parsed.data,
+    });
+    if (!outcome.ok) {
+      res.status(outcome.statusCode).json({ error: outcome.error });
+      return;
+    }
+    res.json({ match: outcome.match, rematchMatch: outcome.rematchMatch ?? null });
+  });
+
   // Stripe Billing Checkout & Customer Portal
   app.post('/api/billing/checkout', requireAuth, async (req, res) => {
     const user = (req as Request & { currentUser: ServerUser }).currentUser;
@@ -1547,19 +1778,95 @@ async function startServer() {
   const PORT = 3000;
   const httpServer = http.createServer(app);
 
-  // Real-time WebSocket server for Online 1v1 Lobby, Invites, Moves, Clocks & Chat
+  // Real-time WebSocket servers for Online 1v1 & Local LAN Host/Join Multiplayer
   const wss = new WebSocketServer({ noServer: true });
+  const lanWss = new WebSocketServer({ noServer: true });
 
   httpServer.on('upgrade', (req, socket, head) => {
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-      if (url.pathname !== '/ws/online') return;
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        wss.emit('connection', ws, req);
-      });
+      if (url.pathname === '/ws/online') {
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          wss.emit('connection', ws, req);
+        });
+        return;
+      }
+      if (url.pathname === '/ws/lan') {
+        lanWss.handleUpgrade(req, socket, head, (ws) => {
+          lanWss.emit('connection', ws, req);
+        });
+      }
     } catch {
       socket.destroy();
     }
+  });
+
+  lanWss.on('connection', (ws: WebSocket, req: http.IncomingMessage) => {
+    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+    const peerId = url.searchParams.get('lanPeerId')?.trim() || '';
+    const cleanups: Array<() => void> = [];
+    const sendLanEvent = (payload: LanSocketEvent | { type: string; [k: string]: unknown }) => {
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify(payload));
+      }
+    };
+
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString()) as {
+          type?: string;
+          code?: string;
+          matchId?: string;
+        };
+        if (msg.type === 'ping') {
+          sendLanEvent({ type: 'pong', ts: Date.now() });
+          return;
+        }
+        if (msg.type === 'subscribe_lan_hosts') {
+          const unsub = subscribeLanHostList((ev) => sendLanEvent(ev));
+          cleanups.push(unsub);
+          const snapshot = getDiscoverableLanHostsSnapshot(PORT);
+          sendLanEvent({
+            type: 'lan_hosts_updated',
+            hosts: snapshot.hosts,
+            localIps: snapshot.localIps,
+          });
+          return;
+        }
+        if (msg.type === 'subscribe_lan_host' && typeof msg.code === 'string') {
+          const code = msg.code.trim().toUpperCase();
+          const session = lanHosts.get(code);
+          if (session?.matchId) {
+            const existingMatch = lanMatches.get(session.matchId);
+            if (existingMatch) {
+              sendLanEvent({ type: 'lan_match_started', code, match: existingMatch });
+            }
+          } else if (session?.pendingJoiner && session.hostPlayerId === peerId) {
+            sendLanEvent({ type: 'lan_join_request', code, joiner: session.pendingJoiner });
+          }
+          const unsub = subscribeLanHostRoom(code, (ev) => sendLanEvent(ev));
+          cleanups.push(unsub);
+          return;
+        }
+        if (msg.type === 'subscribe_lan_match' && typeof msg.matchId === 'string') {
+          const match = lanMatches.get(msg.matchId);
+          if (match) {
+            sendLanEvent({ type: 'lan_match_state', match });
+          }
+          const unsub = subscribeLanMatch(msg.matchId, (ev) => sendLanEvent(ev));
+          cleanups.push(unsub);
+        }
+      } catch {
+        // ignore invalid LAN WS frame
+      }
+    });
+
+    const cleanupAll = () => {
+      for (const fn of cleanups) fn();
+      cleanups.length = 0;
+    };
+    ws.on('close', cleanupAll);
+    ws.on('error', cleanupAll);
   });
 
   wss.on('connection', (ws: WebSocket, req: http.IncomingMessage) => {
@@ -1653,9 +1960,10 @@ async function startServer() {
     });
   });
 
-  // Authoritative 1-second timeout sweeper for active timed online games
+  // Authoritative 1-second timeout sweeper for active timed online & LAN games
   setInterval(() => {
     sweepExpiredOnlineClocks();
+    sweepExpiredLanMatchClocks();
   }, 1000).unref();
 
   // Vite dev middleware or production static serving

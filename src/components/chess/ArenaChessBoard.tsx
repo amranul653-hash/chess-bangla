@@ -62,6 +62,42 @@ const BOARD_PALETTES: Record<
     textureClass: 'cb-board-texture-midnight',
     frameCoordText: 'text-slate-200/80',
   },
+  tournament: {
+    light: '#EEEED2',
+    dark: '#769656',
+    lightClass: 'shadow-[inset_0_0_0_1px_rgba(62,88,36,0.14)]',
+    darkClass: 'shadow-[inset_0_0_0_1px_rgba(32,52,16,0.28)]',
+    bezel: 'bg-gradient-to-br from-[#526B3A] via-[#3B4E2A] to-[#27341B]',
+    casingClass: 'bg-gradient-to-b from-[#455B31] to-[#1D2814]',
+    slabGradient: 'linear-gradient(180deg, #4B6235 0%, #304122 58%, #1A2412 100%)',
+    border: 'border-[#253219]',
+    textureClass: 'cb-board-texture-emerald',
+    frameCoordText: 'text-[#ECEED4]/90',
+  },
+  walnut: {
+    light: '#F3DCB7',
+    dark: '#8C5A32',
+    lightClass: 'shadow-[inset_0_0_0_1px_rgba(74,42,16,0.2)]',
+    darkClass: 'shadow-[inset_0_0_0_1px_rgba(36,18,6,0.42)]',
+    bezel: 'bg-gradient-to-br from-[#A67144] via-[#7C4E2B] to-[#563319]',
+    casingClass: 'bg-gradient-to-b from-[#734726] to-[#341C0C]',
+    slabGradient: 'linear-gradient(180deg, #754927 0%, #4E2E16 58%, #2C180A 100%)',
+    border: 'border-[#3B210E]',
+    textureClass: 'cb-board-texture-classic',
+    frameCoordText: 'text-[#F7E6C9]/90',
+  },
+  marble: {
+    light: '#E7E9ED',
+    dark: '#6E7785',
+    lightClass: 'shadow-[inset_0_0_0_1px_rgba(30,41,59,0.16)]',
+    darkClass: 'shadow-[inset_0_0_0_1px_rgba(15,23,42,0.34)]',
+    bezel: 'bg-gradient-to-br from-[#515966] via-[#3A404A] to-[#242830]',
+    casingClass: 'bg-gradient-to-b from-[#454C58] to-[#1A1D22]',
+    slabGradient: 'linear-gradient(180deg, #464D59 0%, #2D323A 58%, #181A1F 100%)',
+    border: 'border-[#23272E]',
+    textureClass: 'cb-board-texture-midnight',
+    frameCoordText: 'text-slate-200/85',
+  },
 };
 
 interface PieceOnBoard {
@@ -93,6 +129,7 @@ interface ArenaChessBoardProps {
     rightText: string;
   };
   interactive?: boolean;
+  allowInsufficientMaterialMoves?: boolean;
   allowedColor?: PlayerColor | 'both';
   onMoveAttempt?: (from: Square, to: Square) => void;
   ariaLabel?: string;
@@ -145,6 +182,7 @@ export const ArenaChessBoard: React.FC<ArenaChessBoardProps> = ({
   hintSquares = null,
   frontPanel,
   interactive = true,
+  allowInsufficientMaterialMoves = false,
   allowedColor = 'both',
   onMoveAttempt,
   ariaLabel = 'Interactive Chessboard',
@@ -180,12 +218,15 @@ export const ArenaChessBoard: React.FC<ArenaChessBoardProps> = ({
   const idCounterRef = useRef<number>(1);
 
   const status = useMemo(() => getBoardStatus(fen), [fen]);
+  const isBoardTerminal =
+    status.isGameOver &&
+    (!allowInsufficientMaterialMoves || status.reason !== 'insufficient_material');
   const palette = BOARD_PALETTES[boardTheme] ?? BOARD_PALETTES.classic;
 
   const legalTargets = useMemo<LegalTarget[]>(() => {
-    if (!interactive || !selectedSquare || status.isGameOver) return [];
+    if (!interactive || !selectedSquare || isBoardTerminal) return [];
     return getLegalMovesForSquare(fen, selectedSquare);
-  }, [fen, interactive, selectedSquare, status.isGameOver]);
+  }, [fen, interactive, selectedSquare, isBoardTerminal]);
 
   const legalMap = useMemo(() => {
     const map = new Map<Square, LegalTarget>();
@@ -197,7 +238,7 @@ export const ArenaChessBoard: React.FC<ArenaChessBoardProps> = ({
     setSelectedSquare(null);
     setDragState(null);
     dragCandidateRef.current = null;
-  }, [fen, status.isGameOver]);
+  }, [fen, isBoardTerminal]);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent | TouchEvent) => {
@@ -400,7 +441,7 @@ export const ArenaChessBoard: React.FC<ArenaChessBoardProps> = ({
   const handleSquarePointerDown = (e: React.PointerEvent, square: Square) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     unlockChessAudio();
-    if (!interactive || status.isGameOver) return;
+    if (!interactive || isBoardTerminal) return;
 
     if (selectedSquare && legalMap.has(square)) {
       return;
@@ -429,7 +470,7 @@ export const ArenaChessBoard: React.FC<ArenaChessBoardProps> = ({
 
   const handleSquareClick = (square: Square) => {
     unlockChessAudio();
-    if (!interactive || status.isGameOver) return;
+    if (!interactive || isBoardTerminal) return;
 
     if (suppressClickSquareRef.current === square) {
       suppressClickSquareRef.current = null;

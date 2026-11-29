@@ -70,11 +70,12 @@ export const INITIAL_DEMO_PROGRESS: PlayerProgressState = {
 const settingsSchema: z.ZodType<AppSettings> = z.object({
   language: z.enum(['bn', 'en']),
   theme: z.enum(['dark', 'light', 'system']),
-  boardTheme: z.enum(['classic', 'emerald', 'midnight']),
-  pieceTheme: z.enum(['standard', 'modern']),
+  boardTheme: z.enum(['classic', 'emerald', 'midnight', 'tournament', 'walnut', 'marble']),
+  pieceTheme: z.enum(['standard', 'modern', 'wood', 'outline']),
   showCoordinates: z.boolean(),
   showLegalDots: z.boolean(),
   soundEnabled: z.boolean(),
+  soundPack: z.enum(['default', 'wood', 'metal']).optional(),
   devPreviewPlan: z.enum(['free', 'pro', 'master']).optional(),
 });
 

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Chess, type Square } from 'chess.js';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   Bot,
   ChevronDown,
   ChevronUp,
@@ -16,6 +17,7 @@ import {
   Menu,
   RotateCcw,
   SearchCheck,
+  Sparkles,
   Trash2,
   Undo2,
   User,
@@ -32,18 +34,25 @@ import {
   type FloatingReactionBurst,
 } from '../components/chess/FloatingBoardReactions';
 import { GameReviewModal } from '../components/chess/GameReviewModal';
+import { LiveCoachTacticalPanel } from '../components/chess/LiveCoachTacticalPanel';
 import { MatchChatPanel } from '../components/chess/MatchChatPanel';
 import { MoveHistorySidebar } from '../components/chess/MoveHistorySidebar';
 import { OfflineLanGameModal } from '../components/chess/OfflineLanGameModal';
 import { OfflineLanSetup } from '../components/chess/OfflineLanSetup';
 import { OfflineMatchHistory } from '../components/chess/OfflineMatchHistory';
 import { OnlineArenaPanel } from '../components/chess/OnlineArenaPanel';
+import { PlayHubFlow, type PlayHubLaunchConfig } from '../components/chess/PlayHubFlow';
 import { BrandMark } from '../components/ui/BrandMark';
 import { Modal } from '../components/ui/Modal';
 import { useChessClock } from '../hooks/useChessClock';
 import { useLanGame } from '../hooks/useLanGame';
 import { getLanConnectionStateMeta } from '../lib/lan/lan-setup-helpers';
 import { formatClockMs, TIME_CONTROLS } from '../lib/chess/clock';
+import {
+  formatCustomClockLabel,
+  mapCustomClockToNearestServerId,
+  type CustomClockSpec,
+} from '../lib/chess/customTimeControl';
 import { getEntitlementSnapshot } from '../lib/chess/entitlements';
 import { getLocalDateKey } from '../lib/chess/puzzles';
 import {
@@ -100,7 +109,7 @@ import {
 } from '../lib/online/onlineMatchHelpers';
 import type { OnlineGameRoom } from '../lib/server/onlineStore';
 
-type PlayTab = GameMode | 'saved';
+type PlayTab = GameMode | 'coach' | 'saved' | 'hub';
 
 const activeLocalSchema = z.object({
   fen: z.string(),
@@ -114,19 +123,28 @@ export const PlayPage: React.FC = () => {
   const { t, language, settings, updateSettings, progress, setProgress, user, effectivePlan } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const initialTab = (searchParams.get('mode') as PlayTab) || 'local';
+  const rawModeParam = searchParams.get('mode') as PlayTab | null;
+  const hasExplicitOnlineParam = Boolean(searchParams.get('game') || searchParams.get('invite'));
+  const hasExplicitSavedParam = Boolean(searchParams.get('replay') || searchParams.get('review'));
+  const resolvedInitialTab: PlayTab =
+    rawModeParam && ['local', 'lan', 'online', 'computer', 'coach', 'saved', 'hub'].includes(rawModeParam)
+      ? rawModeParam
+      : hasExplicitOnlineParam
+      ? 'online'
+      : hasExplicitSavedParam
+      ? 'saved'
+      : 'hub';
   const initialTc = (searchParams.get('tc') as TimeControlId) || '10m';
 
-  const [activeTab, setActiveTab] = useState<PlayTab>(
-    ['local', 'lan', 'online', 'computer', 'saved'].includes(initialTab) ? initialTab : 'local'
-  );
+  const [activeTab, setActiveTab] = useState<PlayTab>(resolvedInitialTab);
   const [orientation, setOrientation] = useState<PlayerColor>('w');
   const [howToOpen, setHowToOpen] = useState(false);
 
-  // Local / Computer game state
+  // Local / Computer / Coach game state
   const [timeControlId, setTimeControlId] = useState<TimeControlId>(
     TIME_CONTROLS[initialTc] ? initialTc : '10m'
   );
+  const [customClock, setCustomClock] = useState<CustomClockSpec | null>(null);
   const [fen, setFen] = useState(() => new Chess().fen());
   const [moves, setMoves] = useState<MoveRecord[]>([]);
   const [lastMove, setLastMove] = useState<{ from: Square; to: Square } | null>(null);
@@ -142,19 +160,25 @@ export const PlayPage: React.FC = () => {
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [viewPly, setViewPly] = useState<number | null>(null);
 
-  // Computer mode state
+  // Computer / Coach mode state
   const [computerSetupOpen, setComputerSetupOpen] = useState(false);
   const [lanModalOpen, setLanModalOpen] = useState(
-    () => initialTab === 'lan' && searchParams.get('autostart') === '1'
+    () => resolvedInitialTab === 'lan' && searchParams.get('autostart') === '1'
   );
 
   useEffect(() => {
     const modeParam = searchParams.get('mode') as PlayTab | null;
-    if (modeParam && ['local', 'lan', 'online', 'computer', 'saved'].includes(modeParam)) {
+    const tcParam = searchParams.get('tc') as TimeControlId | null;
+    if (tcParam && TIME_CONTROLS[tcParam]) {
+      setTimeControlId(tcParam);
+    }
+    if (modeParam && ['local', 'lan', 'online', 'computer', 'coach', 'saved', 'hub'].includes(modeParam)) {
       setActiveTab(modeParam);
       if (modeParam === 'lan' && searchParams.get('autostart') === '1') {
         setLanModalOpen(true);
       }
+    } else if (!modeParam && !searchParams.get('game') && !searchParams.get('invite') && !searchParams.get('replay') && !searchParams.get('review')) {
+      setActiveTab('hub');
     }
   }, [searchParams]);
   const [computerColor, setComputerColor] = useState<PlayerColor>('w');
@@ -289,22 +313,27 @@ export const PlayPage: React.FC = () => {
   const { clock, resetClock, restoreClock, recordMove, setPaused } = useChessClock(timeControlId, {
     pauseOnHidden: activeTab === 'local',
     externalPaused: modalOpen || Boolean(gameOverResult),
+    customClock,
     onTimeout: (loser) => {
-      if (activeTab !== 'local' && activeTab !== 'computer') return;
+      if (activeTab !== 'local' && activeTab !== 'computer' && activeTab !== 'coach') return;
       const res: Exclude<GameResult, '*'> = loser === 'w' ? '0-1' : '1-0';
       finalizeLocalOrComputerGame(res, 'timeout');
     },
   });
 
   // LAN game hook
-  const lanHook = useLanGame((summary) => {
-    void persistFinishedGame(
-      summary,
-      (summary.playerColor === 'w' && summary.result === '1-0') ||
-        (summary.playerColor === 'b' && summary.result === '0-1'),
-      summary.reason === 'checkmate'
-    );
-  });
+  const [dismissedLanResultKey, setDismissedLanResultKey] = useState<string | null>(null);
+  const lanHook = useLanGame(
+    (summary) => {
+      void persistFinishedGame(
+        summary,
+        (summary.playerColor === 'w' && summary.result === '1-0') ||
+          (summary.playerColor === 'b' && summary.result === '0-1'),
+        summary.reason === 'checkmate'
+      );
+    },
+    { enabled: activeTab === 'lan' }
+  );
 
   const finalizeLocalOrComputerGame = useCallback(
     (result: Exclude<GameResult, '*'>, reason: GameResultReason) => {
@@ -320,26 +349,31 @@ export const PlayPage: React.FC = () => {
         )
       );
 
-      const whiteName =
-        activeTab === 'computer'
-          ? computerColor === 'w'
-            ? t.play.player1
-            : `Computer (${computerDifficulty})`
-          : t.play.player1;
-      const blackName =
-        activeTab === 'computer'
-          ? computerColor === 'b'
-            ? t.play.player1
-            : `Computer (${computerDifficulty})`
-          : t.play.player2;
+      const isBotOrCoach = activeTab === 'computer' || activeTab === 'coach';
+      const botLabel =
+        activeTab === 'coach'
+          ? language === 'bn'
+            ? 'চেস কোচ (AI)'
+            : 'Chess Coach (AI)'
+          : `Computer (${computerDifficulty})`;
+      const whiteName = isBotOrCoach
+        ? computerColor === 'w'
+          ? t.play.player1
+          : botLabel
+        : t.play.player1;
+      const blackName = isBotOrCoach
+        ? computerColor === 'b'
+          ? t.play.player1
+          : botLabel
+        : t.play.player2;
 
       const summary: GameSummary = {
         id: `game-${Date.now()}`,
-        mode: activeTab === 'computer' ? 'computer' : 'local',
+        mode: isBotOrCoach ? 'computer' : 'local',
         whiteName,
         blackName,
-        playerColor: activeTab === 'computer' ? computerColor : undefined,
-        computerDifficulty: activeTab === 'computer' ? computerDifficulty : undefined,
+        playerColor: isBotOrCoach ? computerColor : undefined,
+        computerDifficulty: isBotOrCoach ? computerDifficulty : undefined,
         timeControlId,
         result,
         reason,
@@ -350,11 +384,10 @@ export const PlayPage: React.FC = () => {
         durationMs: Math.max(1000, Date.now() - startedAtRef.current),
         createdAt: new Date().toISOString(),
       };
-      const userWon =
-        activeTab === 'computer'
-          ? (computerColor === 'w' && result === '1-0') ||
-            (computerColor === 'b' && result === '0-1')
-          : result === '1-0';
+      const userWon = isBotOrCoach
+        ? (computerColor === 'w' && result === '1-0') ||
+          (computerColor === 'b' && result === '0-1')
+        : result === '1-0';
       void persistFinishedGame(summary, userWon, reason === 'checkmate');
     },
     [
@@ -362,6 +395,7 @@ export const PlayPage: React.FC = () => {
       computerColor,
       computerDifficulty,
       fen,
+      language,
       moves,
       persistFinishedGame,
       setPaused,
@@ -384,9 +418,9 @@ export const PlayPage: React.FC = () => {
     }
   }, [activeTab, fen, moves, timeControlId, clock, gameOverResult]);
 
-  // Computer move trigger
+  // Computer / Coach move trigger
   useEffect(() => {
-    if (activeTab !== 'computer' || gameOverResult) return;
+    if ((activeTab !== 'computer' && activeTab !== 'coach') || gameOverResult) return;
     const status = getBoardStatus(fen);
     if (status.isGameOver || status.turn === computerColor) return;
 
@@ -624,9 +658,20 @@ export const PlayPage: React.FC = () => {
     void persistFinishedGame(summary, userWon, onlineGame.reason === 'checkmate');
   }, [onlineGame, persistFinishedGame, playerIdentity.id]);
 
-  const startFreshGame = (tcOverride?: TimeControlId, modeOverride?: PlayTab) => {
+  const startFreshGame = (
+    tcOverride?: TimeControlId,
+    modeOverride?: PlayTab,
+    customClockOverride?: CustomClockSpec | null,
+    colorOverride?: PlayerColor,
+    difficultyOverride?: ComputerDifficulty
+  ) => {
     const tc = tcOverride ?? timeControlId;
     const targetMode = modeOverride ?? activeTab;
+    const activeCustom =
+      customClockOverride !== undefined ? customClockOverride : customClock;
+    const nextColor = colorOverride ?? computerColor;
+    const nextDifficulty = difficultyOverride ?? computerDifficulty;
+
     savedCurrentGameRef.current = false;
     startedAtRef.current = Date.now();
     clearActiveLocalGameSnapshot();
@@ -639,27 +684,92 @@ export const PlayPage: React.FC = () => {
     setHintText(null);
     setHintSquares(null);
     setTimeControlId(tc);
-    resetClock(tc);
-    if (targetMode === 'computer') {
-      setOrientation(computerColor);
+    setCustomClock(activeCustom);
+    resetClock(tc, activeCustom);
+    if (targetMode === 'computer' || targetMode === 'coach') {
+      setOrientation(nextColor);
     } else {
       setOrientation('w');
     }
+    const opponentName =
+      targetMode === 'coach'
+        ? language === 'bn'
+          ? 'চেস কোচ (AI)'
+          : 'Chess Coach (AI)'
+        : `Computer (${nextDifficulty})`;
     const whiteN =
-      targetMode === 'computer'
-        ? computerColor === 'w'
+      targetMode === 'computer' || targetMode === 'coach'
+        ? nextColor === 'w'
           ? t.play.player1
-          : `Computer (${computerDifficulty})`
+          : opponentName
         : t.play.player1;
     const blackN =
-      targetMode === 'computer'
-        ? computerColor === 'b'
+      targetMode === 'computer' || targetMode === 'coach'
+        ? nextColor === 'b'
           ? t.play.player1
-          : `Computer (${computerDifficulty})`
+          : opponentName
         : t.play.player2;
     setLocalChatMessages([
       createSystemChatMessage('player_joined', { whiteName: whiteN, blackName: blackN }),
     ]);
+  };
+
+  const handleLaunchFromHub = (config: PlayHubLaunchConfig) => {
+    const serverTc = config.customClock
+      ? mapCustomClockToNearestServerId(config.customClock)
+      : config.timeControlId;
+    setCustomClock(config.customClock);
+    setTimeControlId(config.timeControlId);
+
+    if (config.mode === 'online') {
+      setTimeControlId(serverTc);
+      setActiveTab('online');
+      setSearchParams({ mode: 'online', tc: serverTc }, { replace: true });
+      return;
+    }
+
+    if (config.mode === 'lan') {
+      setTimeControlId(serverTc);
+      setActiveTab('lan');
+      setSearchParams({ mode: 'lan', tc: serverTc }, { replace: true });
+      return;
+    }
+
+    if (config.mode === 'computer') {
+      setComputerDifficulty(config.botDifficulty);
+      setComputerColor(config.playerColor);
+      setActiveTab('computer');
+      setSearchParams({ mode: 'computer', tc: config.timeControlId }, { replace: true });
+      startFreshGame(
+        config.timeControlId,
+        'computer',
+        config.customClock,
+        config.playerColor,
+        config.botDifficulty
+      );
+      return;
+    }
+
+    if (config.mode === 'coach') {
+      setComputerDifficulty('medium');
+      setComputerColor(config.playerColor);
+      setShowMoveHint(true);
+      setActiveTab('coach');
+      setSearchParams({ mode: 'coach', tc: config.timeControlId }, { replace: true });
+      startFreshGame(
+        config.timeControlId,
+        'coach',
+        config.customClock,
+        config.playerColor,
+        'medium'
+      );
+      return;
+    }
+
+    // Local 1v1 (Pass & Play)
+    setActiveTab('local');
+    setSearchParams({ mode: 'local', tc: config.timeControlId }, { replace: true });
+    startFreshGame(config.timeControlId, 'local', config.customClock);
   };
 
   const executeLocalOrComputerMove = (
@@ -739,9 +849,9 @@ export const PlayPage: React.FC = () => {
       return;
     }
 
-    // Local / Computer mode
+    // Local / Computer / Coach mode
     if (gameOverResult || viewPly !== null) return;
-    if (activeTab === 'computer' && computerThinking) return;
+    if ((activeTab === 'computer' || activeTab === 'coach') && computerThinking) return;
     if (isPromotionMove(fen, from, to)) {
       setPendingPromotion({ from, to });
       return;
@@ -865,7 +975,7 @@ export const PlayPage: React.FC = () => {
 
   const handleTabletopHint = () => {
     if (isCurrentGameOver || !boardInteractive) return;
-    if (activeTab === 'computer') {
+    if (activeTab === 'computer' || activeTab === 'coach') {
       void requestComputerHint();
       return;
     }
@@ -1015,6 +1125,20 @@ export const PlayPage: React.FC = () => {
         }
       : null;
 
+  const lanGameOver: {
+    result: GameResult;
+    reason: GameResultReason;
+  } | null =
+    activeTab === 'lan' && lanHook.state.status === 'ended' && lanHook.state.result !== '*'
+      ? {
+          result: lanHook.state.result,
+          reason: lanHook.state.reason ?? 'resignation',
+        }
+      : null;
+
+  const lanResultKey =
+    lanGameOver && (lanHook.state.lanMatchId || `${lanHook.state.hostingCode || 'p2p'}-${lanHook.state.moves.length}`);
+
   const isCurrentGameOver =
     Boolean(gameOverResult) ||
     (activeTab === 'lan' && lanHook.state.status === 'ended') ||
@@ -1031,7 +1155,7 @@ export const PlayPage: React.FC = () => {
   const boardInteractive =
     activeTab === 'local'
       ? !gameOverResult && viewPly === null
-      : activeTab === 'computer'
+      : activeTab === 'computer' || activeTab === 'coach'
       ? !gameOverResult && !computerThinking && boardStatus.turn === computerColor && viewPly === null
       : activeTab === 'lan'
       ? lanHook.state.status === 'playing' && boardStatus.turn === lanHook.state.localColor
@@ -1044,7 +1168,7 @@ export const PlayPage: React.FC = () => {
   const allowedColor: PlayerColor | 'both' =
     activeTab === 'local'
       ? 'both'
-      : activeTab === 'computer'
+      : activeTab === 'computer' || activeTab === 'coach'
       ? computerColor
       : activeTab === 'lan'
       ? lanHook.state.localColor
@@ -1054,12 +1178,12 @@ export const PlayPage: React.FC = () => {
 
   // Status banner label
   const getStatusText = () => {
-    if (activeTab === 'computer' && engineUnavailable) {
+    if ((activeTab === 'computer' || activeTab === 'coach') && engineUnavailable) {
       return language === 'bn'
         ? 'এই ডিভাইসে কম্পিউটার প্রতিপক্ষ পাওয়া যাচ্ছে না। আপনি লোকাল ১ বনাম ১ খেলতে পারেন।'
         : 'Computer opponent is unavailable on this device. You can still play Local Game.';
     }
-    if (activeTab === 'computer' && computerThinking) return t.play.thinking;
+    if ((activeTab === 'computer' || activeTab === 'coach') && computerThinking) return t.play.thinking;
     if (activeTab === 'lan' && lanHook.state.opponentDisconnected) {
       return language === 'bn' ? 'প্রতিপক্ষের সংযোগ বিচ্ছিন্ন' : 'Opponent disconnected';
     }
@@ -1102,6 +1226,7 @@ export const PlayPage: React.FC = () => {
   };
 
   // Player card info
+  const coachBotName = language === 'bn' ? 'চেস কোচ (AI)' : 'Chess Coach (AI)';
   const whiteLabel =
     activeTab === 'lan'
       ? lanHook.state.localColor === 'w'
@@ -1109,6 +1234,10 @@ export const PlayPage: React.FC = () => {
         : lanHook.state.remoteName
       : activeTab === 'online' && onlineGame
       ? `${onlineGame.whiteName} (${onlineGame.whiteRating})`
+      : activeTab === 'coach'
+      ? computerColor === 'w'
+        ? t.play.player1
+        : coachBotName
       : activeTab === 'computer'
       ? computerColor === 'w'
         ? t.play.player1
@@ -1122,6 +1251,10 @@ export const PlayPage: React.FC = () => {
         : lanHook.state.remoteName
       : activeTab === 'online' && onlineGame
       ? `${onlineGame.blackName} (${onlineGame.blackRating})`
+      : activeTab === 'coach'
+      ? computerColor === 'b'
+        ? t.play.player1
+        : coachBotName
       : activeTab === 'computer'
       ? computerColor === 'b'
         ? t.play.player1
@@ -1234,7 +1367,7 @@ export const PlayPage: React.FC = () => {
       return undefined;
     }
     if (result === '1/2-1/2') return 'draw';
-    if (activeTab === 'computer') {
+    if (activeTab === 'computer' || activeTab === 'coach') {
       const won =
         (computerColor === 'w' && result === '1-0') ||
         (computerColor === 'b' && result === '0-1');
@@ -1319,7 +1452,7 @@ export const PlayPage: React.FC = () => {
     if (activeTab === 'lan') {
       return lanHook.state.chatMessages;
     }
-    if (activeTab === 'local' || activeTab === 'computer') {
+    if (activeTab === 'local' || activeTab === 'computer' || activeTab === 'coach') {
       return localChatMessages;
     }
     return [];
@@ -1412,7 +1545,7 @@ export const PlayPage: React.FC = () => {
     }
 
     const activeColor: PlayerColor =
-      activeTab === 'computer' ? computerColor : boardStatus.turn;
+      activeTab === 'computer' || activeTab === 'coach' ? computerColor : boardStatus.turn;
     const senderName =
       activeTab === 'local'
         ? activeColor === 'w'
@@ -1465,7 +1598,7 @@ export const PlayPage: React.FC = () => {
     }
 
     const activeColor: PlayerColor =
-      activeTab === 'computer' ? computerColor : boardStatus.turn;
+      activeTab === 'computer' || activeTab === 'coach' ? computerColor : boardStatus.turn;
     const senderName =
       activeTab === 'local'
         ? activeColor === 'w'
@@ -1492,46 +1625,92 @@ export const PlayPage: React.FC = () => {
   const showBoardWorkspace =
     activeTab === 'local' ||
     activeTab === 'computer' ||
+    activeTab === 'coach' ||
     (activeTab === 'lan' && (lanHook.state.status === 'playing' || lanHook.state.status === 'ended')) ||
     (activeTab === 'online' && Boolean(onlineGame)) ||
     (activeTab === 'saved' && Boolean(replayGame));
 
+  const currentClockSummary = customClock
+    ? formatCustomClockLabel(customClock, language)
+    : language === 'bn'
+    ? TIME_CONTROLS[timeControlId].labelBn
+    : TIME_CONTROLS[timeControlId].labelEn;
+
   return (
     <div className="space-y-3.5">
-      {/* Mode Selector Tabs */}
-      <div className="flex flex-nowrap sm:flex-wrap overflow-x-auto items-center gap-1.5 sm:gap-2 p-1.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B]">
-        {[
-          { id: 'local' as const, label: t.play.modes.local, icon: Users },
-          { id: 'lan' as const, label: t.play.modes.lan, icon: Wifi },
-          { id: 'online' as const, label: t.play.modes.online, icon: Globe },
-          { id: 'computer' as const, label: t.play.modes.computer, icon: Bot },
-          { id: 'saved' as const, label: t.play.modes.saved, icon: FolderOpen },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
+      {/* Mode Navigation Toolbar (when inside a game view) */}
+      {activeTab !== 'hub' && (
+        <div className="flex flex-nowrap sm:flex-wrap overflow-x-auto items-center justify-between gap-2 p-1.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B]">
+          <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5">
             <button
-              key={tab.id}
               type="button"
+              data-testid="back-to-play-hub-btn"
               onClick={() => {
-                setActiveTab(tab.id);
                 setReplayGame(null);
-                if (tab.id === 'computer' && moves.length === 0) {
-                  setComputerSetupOpen(true);
-                }
+                setActiveTab('hub');
+                setSearchParams({ tc: timeControlId }, { replace: true });
               }}
-              className={`shrink-0 inline-flex items-center gap-2 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
-                active
-                  ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl border border-slate-300 dark:border-slate-700 hover:border-emerald-500/50 text-xs sm:text-sm font-bold whitespace-nowrap"
             >
-              <Icon className="w-4 h-4 shrink-0" />
-              <span>{tab.label}</span>
+              <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+              <span>{language === 'bn' ? 'প্লে হাব' : 'Play Hub'}</span>
             </button>
-          );
-        })}
-      </div>
+            {[
+              { id: 'online' as const, label: t.play.modes.online, icon: Globe },
+              { id: 'lan' as const, label: t.play.modes.lan, icon: Wifi },
+              { id: 'computer' as const, label: t.play.modes.computer, icon: Bot },
+              {
+                id: 'coach' as const,
+                label: language === 'bn' ? 'চেস কোচ' : 'Coach',
+                icon: Sparkles,
+              },
+              { id: 'local' as const, label: t.play.modes.local, icon: Users },
+              { id: 'saved' as const, label: t.play.modes.saved, icon: FolderOpen },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setReplayGame(null);
+                    if (tab.id === 'computer' && moves.length === 0) {
+                      setComputerSetupOpen(true);
+                    }
+                  }}
+                  className={`shrink-0 inline-flex items-center gap-2 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="hidden md:block pr-3 text-xs font-semibold text-slate-400 tabular-nums shrink-0">
+            {currentClockSummary}
+          </div>
+        </div>
+      )}
+
+      {/* Step-by-Step Play Hub View (Step A Time Control + Step B Game Mode) */}
+      {activeTab === 'hub' && (
+        <PlayHubFlow
+          initialTimeControlId={timeControlId}
+          initialCustomClock={customClock}
+          savedGamesCount={savedGames.length}
+          onLaunchMode={handleLaunchFromHub}
+          onOpenSavedGames={() => {
+            setActiveTab('saved');
+            setSearchParams({ mode: 'saved' }, { replace: true });
+          }}
+        />
+      )}
 
       {quotaBanner && (
         <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-between gap-3 text-xs text-amber-300">
@@ -1550,7 +1729,13 @@ export const PlayPage: React.FC = () => {
           <OfflineLanSetup
             lan={lanHook.state}
             defaultDisplayName={playerIdentity.name}
+            initialTimeControlId={timeControlId === 'unlimited' ? 'unlimited' : timeControlId}
+            initialHostCode={searchParams.get('host')}
             onOpenModal={() => setLanModalOpen(true)}
+            onCreateLocalHost={(p) => void lanHook.createLocalHostGame(p)}
+            onSendJoinRequest={(target, name) => void lanHook.sendJoinHostRequest(target, name)}
+            onRespondJoinRequest={(accepted) => void lanHook.respondToJoinRequest(accepted)}
+            onRefreshHosts={() => void lanHook.refreshDiscoveredHosts()}
             onStartHost={(p) => void lanHook.startHosting(p)}
             onJoinOffer={(code, name) => void lanHook.joinWithOffer(code, name)}
             onCompleteHost={(code) => void lanHook.completeHostPairing(code)}
@@ -1564,6 +1749,7 @@ export const PlayPage: React.FC = () => {
           activeGame={onlineGame}
           playerIdentity={playerIdentity}
           initialInviteCode={searchParams.get('invite')}
+          initialTimeControlId={timeControlId === 'unlimited' ? '10m' : timeControlId}
           onGameJoined={handleJoinOnlineGame}
         />
       )}
@@ -1635,7 +1821,11 @@ export const PlayPage: React.FC = () => {
                     onClick={() => {
                       if (activeTab === 'saved' && replayGame) {
                         setViewPly(0);
-                      } else if (activeTab === 'local' || activeTab === 'computer') {
+                      } else if (
+                        activeTab === 'local' ||
+                        activeTab === 'computer' ||
+                        activeTab === 'coach'
+                      ) {
                         startFreshGame();
                       }
                     }}
@@ -1906,16 +2096,16 @@ export const PlayPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Time control selector for new Local / Computer matches */}
-              {(activeTab === 'local' || activeTab === 'computer') && (
+              {/* Time control selector for new Local / Computer / Coach matches */}
+              {(activeTab === 'local' || activeTab === 'computer' || activeTab === 'coach') && (
                 <div className="flex flex-wrap items-center gap-1.5 pt-1">
                   {Object.values(TIME_CONTROLS).map((tc) => (
                     <button
                       key={tc.id}
                       type="button"
-                      onClick={() => startFreshGame(tc.id)}
+                      onClick={() => startFreshGame(tc.id, activeTab, null)}
                       className={`px-2.5 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap ${
-                        timeControlId === tc.id
+                        !customClock && timeControlId === tc.id
                           ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-500'
                           : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
                       }`}
@@ -1923,6 +2113,11 @@ export const PlayPage: React.FC = () => {
                       {language === 'bn' ? tc.labelBn : tc.labelEn}
                     </button>
                   ))}
+                  {customClock && (
+                    <span className="px-2.5 py-1 rounded-lg text-xs font-bold border border-emerald-500/50 bg-emerald-500/20 text-emerald-500 tabular-nums">
+                      {formatCustomClockLabel(customClock, language)}
+                    </span>
+                  )}
                 </div>
               )}
 
@@ -2039,6 +2234,22 @@ export const PlayPage: React.FC = () => {
               )}
             </div>
 
+            {/* Live AI Tactical Coach Panel in Coach Mode */}
+            {activeTab === 'coach' && (
+              <LiveCoachTacticalPanel
+                fen={activeFen}
+                moves={activeMoves}
+                playerColor={computerColor}
+                isGameOver={isCurrentGameOver}
+                onRequestHint={() => void requestComputerHint()}
+                onOpenFullReview={
+                  lastCompletedSummary
+                    ? () => handleOpenReview(lastCompletedSummary)
+                    : undefined
+                }
+              />
+            )}
+
             {/* Professional Algebraic Move History Sidebar */}
             <MoveHistorySidebar
               moves={activeMoves}
@@ -2085,17 +2296,20 @@ export const PlayPage: React.FC = () => {
                   </>
                 )}
 
-                {activeTab === 'computer' && (
+                {(activeTab === 'computer' || activeTab === 'coach') && (
                   <>
                     <button
                       type="button"
-                      onClick={() => setComputerSetupOpen(true)}
+                      onClick={() => {
+                        if (activeTab === 'coach') startFreshGame(timeControlId, 'coach');
+                        else setComputerSetupOpen(true);
+                      }}
                       className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs whitespace-nowrap"
                     >
                       <Cpu className="w-3.5 h-3.5 shrink-0" />
                       <span>{t.play.newGame}</span>
                     </button>
-                    {showMoveHint && (
+                    {(showMoveHint || activeTab === 'coach') && (
                       <button
                         type="button"
                         onClick={() => void requestComputerHint()}
@@ -2197,11 +2411,56 @@ export const PlayPage: React.FC = () => {
                     </button>
                   </>
                 )}
+                {activeTab === 'lan' && isCurrentGameOver && (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="lan-rematch-btn"
+                      disabled={lanHook.state.outgoingRematch}
+                      onClick={() => {
+                        if (lanHook.state.incomingRematch) {
+                          lanHook.respondRematchLan(true);
+                        } else {
+                          lanHook.requestRematchLan();
+                        }
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs disabled:opacity-55 whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {lanHook.state.outgoingRematch
+                          ? language === 'bn'
+                            ? 'রিম্যাচ পাঠানো হয়েছে…'
+                            : 'Rematch Sent…'
+                          : lanHook.state.incomingRematch
+                          ? language === 'bn'
+                            ? 'রিম্যাচ গ্রহণ'
+                            : 'Accept Rematch'
+                          : language === 'bn'
+                          ? 'রিম্যাচ'
+                          : 'Rematch'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="lan-back-setup-btn"
+                      onClick={lanHook.leaveLanRoom}
+                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold whitespace-nowrap"
+                    >
+                      <Wifi className="w-3.5 h-3.5 shrink-0" />
+                      <span>{language === 'bn' ? 'LAN সেটআপ' : 'LAN Setup'}</span>
+                    </button>
+                  </>
+                )}
               </div>
 
-              {activeTab === 'computer' && (
+              {(activeTab === 'computer' || activeTab === 'coach') && (
                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {language === 'bn'
+                  {activeTab === 'coach'
+                    ? language === 'bn'
+                      ? 'কোচ মোডে আপনি নিচে AI ট্যাকটিক্যাল বিশ্লেষণ এবং ইঙ্গিত নিতে পারবেন।'
+                      : 'Coach mode provides live AI tactical review and move hints.'
+                    : language === 'bn'
                     ? 'কম্পিউটার ম্যাচে চাল ফেরত নেওয়া (Undo) বন্ধ রাখা হয়েছে।'
                     : 'Undo Move is disabled during Computer training matches.'}
                   {hintText && <div className="mt-1 text-amber-400 font-semibold">{hintText}</div>}
@@ -2526,15 +2785,17 @@ export const PlayPage: React.FC = () => {
       <Modal
         open={
           Boolean(gameOverResult) ||
-          Boolean(onlineGameOver && onlineGame && dismissedOnlineResultId !== onlineGame.id)
+          Boolean(onlineGameOver && onlineGame && dismissedOnlineResultId !== onlineGame.id) ||
+          Boolean(lanGameOver && lanResultKey && dismissedLanResultKey !== lanResultKey)
         }
         onClose={() => {
           if (gameOverResult) setGameOverResult(null);
           if (onlineGame) setDismissedOnlineResultId(onlineGame.id);
+          if (lanResultKey) setDismissedLanResultKey(lanResultKey);
         }}
         title={t.play.resultTitle}
       >
-        {(gameOverResult || onlineGameOver) && (
+        {(gameOverResult || onlineGameOver || lanGameOver) && (
           <div className="text-center space-y-4">
             <div className="flex flex-col items-center gap-1">
               <BrandMark size={42} />
@@ -2543,13 +2804,21 @@ export const PlayPage: React.FC = () => {
 
             <div>
               <div className="text-2xl font-extrabold font-mono text-white">
-                {(gameOverResult ?? onlineGameOver)!.result}
+                {(gameOverResult ?? onlineGameOver ?? lanGameOver)!.result}
               </div>
               <div className="text-sm font-semibold text-slate-300 mt-1">
-                {formatResultReasonLabel((gameOverResult ?? onlineGameOver)!.reason, language)}
+                {formatResultReasonLabel(
+                  (gameOverResult ?? onlineGameOver ?? lanGameOver)!.reason,
+                  language
+                )}
               </div>
               <div className="text-xs text-slate-400 mt-1 tabular-nums">
-                {t.play.totalMoves}: {activeTab === 'online' && onlineGame ? onlineGame.moves.length : moves.length}
+                {t.play.totalMoves}:{' '}
+                {activeTab === 'online' && onlineGame
+                  ? onlineGame.moves.length
+                  : activeTab === 'lan'
+                  ? lanHook.state.moves.length
+                  : moves.length}
               </div>
             </div>
 
@@ -2573,6 +2842,31 @@ export const PlayPage: React.FC = () => {
                     ? 'রিম্যাচ'
                     : 'Rematch'}
                 </button>
+              ) : activeTab === 'lan' ? (
+                <button
+                  type="button"
+                  disabled={lanHook.state.outgoingRematch}
+                  onClick={() => {
+                    if (lanHook.state.incomingRematch) {
+                      lanHook.respondRematchLan(true);
+                    } else {
+                      lanHook.requestRematchLan();
+                    }
+                  }}
+                  className="py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm disabled:opacity-55"
+                >
+                  {lanHook.state.outgoingRematch
+                    ? language === 'bn'
+                      ? 'রিম্যাচ পাঠানো হয়েছে…'
+                      : 'Rematch Sent…'
+                    : lanHook.state.incomingRematch
+                    ? language === 'bn'
+                      ? 'রিম্যাচ গ্রহণ'
+                      : 'Accept Rematch'
+                    : language === 'bn'
+                    ? 'রিম্যাচ'
+                    : 'Rematch'}
+                </button>
               ) : (
                 <button
                   type="button"
@@ -2589,6 +2883,7 @@ export const PlayPage: React.FC = () => {
                   onClick={() => {
                     setGameOverResult(null);
                     if (onlineGame) setDismissedOnlineResultId(onlineGame.id);
+                    if (lanResultKey) setDismissedLanResultKey(lanResultKey);
                     handleOpenReview(lastCompletedSummary);
                   }}
                   className="py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm"
@@ -2605,6 +2900,17 @@ export const PlayPage: React.FC = () => {
                 className="block w-full text-xs font-semibold text-emerald-400 hover:text-emerald-300 pt-1"
               >
                 {language === 'bn' ? 'অনলাইন লবিতে ফিরুন' : 'Back to Online Lobby'}
+              </button>
+            ) : activeTab === 'lan' ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (lanResultKey) setDismissedLanResultKey(lanResultKey);
+                  lanHook.leaveLanRoom();
+                }}
+                className="block w-full text-xs font-semibold text-emerald-400 hover:text-emerald-300 pt-1"
+              >
+                {language === 'bn' ? 'LAN সেটআপে ফিরুন' : 'Back to LAN Setup'}
               </button>
             ) : (
               <Link
@@ -2628,6 +2934,12 @@ export const PlayPage: React.FC = () => {
         onClose={() => setLanModalOpen(false)}
         lan={lanHook.state}
         defaultDisplayName={playerIdentity.name}
+        initialTimeControlId={timeControlId === 'unlimited' ? 'unlimited' : timeControlId}
+        initialHostCode={searchParams.get('host')}
+        onCreateLocalHost={(p) => void lanHook.createLocalHostGame(p)}
+        onSendJoinRequest={(target, name) => void lanHook.sendJoinHostRequest(target, name)}
+        onRespondJoinRequest={(accepted) => void lanHook.respondToJoinRequest(accepted)}
+        onRefreshHosts={() => void lanHook.refreshDiscoveredHosts()}
         onStartHost={(p) => void lanHook.startHosting(p)}
         onJoinOffer={(code, name) => void lanHook.joinWithOffer(code, name)}
         onCompleteHost={(code) => void lanHook.completeHostPairing(code)}
