@@ -87,6 +87,339 @@
           "type": "boolean"
         }
       }
+    },
+    "OnlineQueueEntry": {
+      "title": "OnlineQueueEntry",
+      "description": "Open matchmaking challenge entry keyed by player UID",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "rating": {
+          "type": "integer"
+        },
+        "timeControlId": {
+          "type": "string",
+          "enum": ["10m", "5m", "3m", "15_10", "unlimited"]
+        },
+        "rated": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["waiting", "matched"]
+        },
+        "matchedGameId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^$|^[a-zA-Z0-9_\\-]+$"
+        },
+        "joinedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "rating",
+        "timeControlId",
+        "rated",
+        "status",
+        "matchedGameId",
+        "joinedAt",
+        "updatedAt"
+      ]
+    },
+    "OnlinePrivateInvite": {
+      "title": "OnlinePrivateInvite",
+      "description": "Private 1v1 invite room keyed by alphanumeric room code",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "creatorUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "creatorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "creatorRating": {
+          "type": "integer"
+        },
+        "creatorColorPref": {
+          "type": "string",
+          "enum": ["w", "b", "random"]
+        },
+        "timeControlId": {
+          "type": "string",
+          "enum": ["10m", "5m", "3m", "15_10", "unlimited"]
+        },
+        "rated": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "accepted", "cancelled"]
+        },
+        "gameId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^$|^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "creatorUserId",
+        "creatorName",
+        "creatorRating",
+        "creatorColorPref",
+        "timeControlId",
+        "rated",
+        "status",
+        "gameId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OnlineGameRoomDoc": {
+      "title": "OnlineGameRoomDoc",
+      "description": "Live synchronized 1v1 online chess match state",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "whiteUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "blackUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participants": {
+          "type": "array",
+          "description": "Two-element list containing [whiteUserId, blackUserId]"
+        },
+        "whiteName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "blackName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "whiteRating": {
+          "type": "integer"
+        },
+        "blackRating": {
+          "type": "integer"
+        },
+        "timeControlId": {
+          "type": "string",
+          "enum": ["10m", "5m", "3m", "15_10", "unlimited"]
+        },
+        "rated": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "completed", "abandoned"]
+        },
+        "result": {
+          "type": "string",
+          "enum": ["*", "1-0", "0-1", "1/2-1/2"]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "fen": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 150
+        },
+        "moves": {
+          "type": "array",
+          "description": "Ordered array of move records up to 500 plies"
+        },
+        "whiteMs": {
+          "type": "integer"
+        },
+        "blackMs": {
+          "type": "integer"
+        },
+        "lastMoveAt": {
+          "type": "number"
+        },
+        "drawOfferFrom": {
+          "type": "string",
+          "enum": ["", "w", "b"]
+        },
+        "rematchFrom": {
+          "type": "string",
+          "enum": ["", "w", "b"]
+        },
+        "nextRematchGameId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^$|^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 40
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "whiteUserId",
+        "blackUserId",
+        "participants",
+        "whiteName",
+        "blackName",
+        "whiteRating",
+        "blackRating",
+        "timeControlId",
+        "rated",
+        "status",
+        "result",
+        "reason",
+        "fen",
+        "moves",
+        "whiteMs",
+        "blackMs",
+        "lastMoveAt",
+        "drawOfferFrom",
+        "rematchFrom",
+        "nextRematchGameId",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "OnlineGameChatMessage": {
+      "title": "OnlineGameChatMessage",
+      "description": "In-game chat, emoji reaction, or system event scoped to an online match",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participants": {
+          "type": "array",
+          "description": "Two-element participant UID list copied from parent game"
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["chat", "emoji", "system"]
+        },
+        "senderId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "senderColor": {
+          "type": "string",
+          "enum": ["", "w", "b"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 300
+        },
+        "reactionId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "emoji": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 16
+        },
+        "createdAtMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "participants",
+        "kind",
+        "senderId",
+        "senderName",
+        "senderColor",
+        "text",
+        "reactionId",
+        "emoji",
+        "createdAtMs",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -105,6 +438,22 @@
     "/test/{docId}": {
       "schema": { "$ref": "#/entities/ConnectionCheck" },
       "description": "Read-only startup connection probe path"
+    },
+    "/online_queue/{userId}": {
+      "schema": { "$ref": "#/entities/OnlineQueueEntry" },
+      "description": "Waiting matchmaking queue challenges keyed by user UID"
+    },
+    "/online_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/OnlinePrivateInvite" },
+      "description": "Private 1v1 game room invite documents keyed by room code"
+    },
+    "/online_games/{gameId}": {
+      "schema": { "$ref": "#/entities/OnlineGameRoomDoc" },
+      "description": "Live 1v1 chess match documents synchronized via onSnapshot"
+    },
+    "/online_games/{gameId}/chat/{messageId}": {
+      "schema": { "$ref": "#/entities/OnlineGameChatMessage" },
+      "description": "In-game chat and emoji reaction messages for an online match"
     }
   }
 }

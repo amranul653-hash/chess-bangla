@@ -11,6 +11,10 @@ service cloud.firestore {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidOptionalId(id) {
+      return id is string && id.size() <= 128 && (id == '' || id.matches('^[a-zA-Z0-9_\\-]+$'));
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -44,6 +48,14 @@ service cloud.firestore {
         (url == '' || url.matches('^https://[^\\s]+$'));
     }
 
+    function isValidTimeControl(tc) {
+      return tc is string && tc in ['10m', '5m', '3m', '15_10', 'unlimited'];
+    }
+
+    function isValidRating(val) {
+      return val is int && val >= 100 && val <= 4000;
+    }
+
     function isValidUserPublicProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'createdAt', 'updatedAt']) &&
@@ -66,6 +78,165 @@ service cloud.firestore {
         data.email.size() >= 3 &&
         data.email.size() <= 160 &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidOnlineQueueEntry(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'rating', 'timeControlId',
+          'rated', 'status', 'matchedGameId', 'joinedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'displayName', 'rating', 'timeControlId',
+          'rated', 'status', 'matchedGameId', 'joinedAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.userId == userId &&
+        data.displayName is string &&
+        data.displayName.size() >= 1 &&
+        data.displayName.size() <= 80 &&
+        isValidRating(data.rating) &&
+        isValidTimeControl(data.timeControlId) &&
+        data.rated is bool &&
+        data.status in ['waiting', 'matched'] &&
+        isValidOptionalId(data.matchedGameId) &&
+        data.joinedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOnlineInvite(data, inviteCode) {
+      return data.keys().hasAll([
+          'code', 'creatorUserId', 'creatorName', 'creatorRating',
+          'creatorColorPref', 'timeControlId', 'rated', 'status',
+          'gameId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'creatorUserId', 'creatorName', 'creatorRating',
+          'creatorColorPref', 'timeControlId', 'rated', 'status',
+          'gameId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.code is string &&
+        data.code.size() >= 4 &&
+        data.code.size() <= 12 &&
+        data.code.matches('^[A-Z0-9]+$') &&
+        data.code == inviteCode &&
+        isValidId(data.creatorUserId) &&
+        data.creatorName is string &&
+        data.creatorName.size() >= 1 &&
+        data.creatorName.size() <= 80 &&
+        isValidRating(data.creatorRating) &&
+        data.creatorColorPref in ['w', 'b', 'random'] &&
+        isValidTimeControl(data.timeControlId) &&
+        data.rated is bool &&
+        data.status in ['pending', 'accepted', 'cancelled'] &&
+        isValidOptionalId(data.gameId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOnlineGame(data, gameId) {
+      return data.keys().hasAll([
+          'id', 'whiteUserId', 'blackUserId', 'participants',
+          'whiteName', 'blackName', 'whiteRating', 'blackRating',
+          'timeControlId', 'rated', 'status', 'result', 'reason',
+          'fen', 'moves', 'whiteMs', 'blackMs', 'lastMoveAt',
+          'drawOfferFrom', 'rematchFrom', 'nextRematchGameId',
+          'createdAt', 'serverCreatedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'whiteUserId', 'blackUserId', 'participants',
+          'whiteName', 'blackName', 'whiteRating', 'blackRating',
+          'timeControlId', 'rated', 'status', 'result', 'reason',
+          'fen', 'moves', 'whiteMs', 'blackMs', 'lastMoveAt',
+          'drawOfferFrom', 'rematchFrom', 'nextRematchGameId',
+          'createdAt', 'serverCreatedAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == gameId &&
+        isValidId(data.whiteUserId) &&
+        isValidId(data.blackUserId) &&
+        data.whiteUserId != data.blackUserId &&
+        data.participants is list &&
+        data.participants.size() == 2 &&
+        data.participants[0] == data.whiteUserId &&
+        data.participants[1] == data.blackUserId &&
+        data.whiteName is string &&
+        data.whiteName.size() >= 1 &&
+        data.whiteName.size() <= 80 &&
+        data.blackName is string &&
+        data.blackName.size() >= 1 &&
+        data.blackName.size() <= 80 &&
+        isValidRating(data.whiteRating) &&
+        isValidRating(data.blackRating) &&
+        isValidTimeControl(data.timeControlId) &&
+        data.rated is bool &&
+        data.status in ['active', 'completed', 'abandoned'] &&
+        data.result in ['*', '1-0', '0-1', '1/2-1/2'] &&
+        data.reason is string &&
+        data.reason.size() <= 40 &&
+        data.reason in [
+          '', 'checkmate', 'stalemate', 'threefold_repetition',
+          'insufficient_material', 'fifty_move_rule', 'timeout',
+          'resignation', 'draw_agreement', 'aborted'
+        ] &&
+        data.fen is string &&
+        data.fen.size() >= 10 &&
+        data.fen.size() <= 150 &&
+        data.moves is list &&
+        data.moves.size() <= 500 &&
+        (data.moves.size() == 0 || data.moves[0] is map) &&
+        data.whiteMs is int &&
+        data.whiteMs >= -1 &&
+        data.whiteMs <= 86400000 &&
+        data.blackMs is int &&
+        data.blackMs >= -1 &&
+        data.blackMs <= 86400000 &&
+        (data.lastMoveAt is int || data.lastMoveAt is float) &&
+        data.lastMoveAt >= 0 &&
+        data.drawOfferFrom in ['', 'w', 'b'] &&
+        data.rematchFrom in ['', 'w', 'b'] &&
+        isValidOptionalId(data.nextRematchGameId) &&
+        data.createdAt is string &&
+        data.createdAt.size() >= 10 &&
+        data.createdAt.size() <= 40 &&
+        data.serverCreatedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGameChatMessage(data, messageId) {
+      return data.keys().hasAll([
+          'id', 'participants', 'kind', 'senderId', 'senderName',
+          'senderColor', 'text', 'reactionId', 'emoji', 'createdAtMs', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'participants', 'kind', 'senderId', 'senderName',
+          'senderColor', 'text', 'reactionId', 'emoji', 'createdAtMs', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id == messageId &&
+        data.participants is list &&
+        data.participants.size() == 2 &&
+        data.participants[0] is string &&
+        data.participants[1] is string &&
+        data.kind in ['chat', 'emoji', 'system'] &&
+        isValidId(data.senderId) &&
+        data.senderName is string &&
+        data.senderName.size() >= 1 &&
+        data.senderName.size() <= 80 &&
+        data.senderColor in ['', 'w', 'b'] &&
+        data.text is string &&
+        data.text.size() <= 300 &&
+        data.reactionId is string &&
+        data.reactionId.size() <= 40 &&
+        data.emoji is string &&
+        data.emoji.size() <= 16 &&
+        (data.createdAtMs is int || data.createdAtMs is float) &&
+        data.createdAtMs >= 0 &&
+        data.createdAt is timestamp;
+    }
+
+    function isGameParticipant(gameData) {
+      return isVerifiedUser() &&
+        (request.auth.uid == gameData.whiteUserId || request.auth.uid == gameData.blackUserId);
     }
 
     // Public player profile documents (no PII stored here)
@@ -148,6 +319,209 @@ service cloud.firestore {
     match /test/{docId} {
       allow get: if isValidId(docId) && docId == 'connection';
       allow list, write: if false;
+    }
+
+    // Real-time Online Matchmaking Queue
+    match /online_queue/{userId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(userId) &&
+        (existing().status == 'waiting' || isOwner(userId) || isAdmin());
+      allow list: if isVerifiedUser() &&
+        (existing().status == 'waiting' || existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidOnlineQueueEntry(incoming(), userId) &&
+        incoming().status == 'waiting' &&
+        incoming().matchedGameId == '' &&
+        incoming().joinedAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidOnlineQueueEntry(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().joinedAt == existing().joinedAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'rating', 'timeControlId', 'rated', 'status', 'matchedGameId', 'updatedAt'
+            ])
+          ) ||
+          (
+            request.auth.uid != userId &&
+            existing().status == 'waiting' &&
+            incoming().status == 'matched' &&
+            incoming().matchedGameId != '' &&
+            existsAfter(/databases/$(database)/documents/online_games/$(incoming().matchedGameId)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'matchedGameId', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(userId) &&
+        (isOwner(userId) || isAdmin());
+    }
+
+    // Private 1v1 Room Invites (unscrapable: allow list is false)
+    match /online_invites/{inviteCode} {
+      allow get: if isVerifiedUser() && isValidId(inviteCode);
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isValidId(inviteCode) &&
+        isValidOnlineInvite(incoming(), inviteCode) &&
+        incoming().creatorUserId == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().gameId == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(inviteCode) &&
+        isValidOnlineInvite(incoming(), inviteCode) &&
+        incoming().code == existing().code &&
+        incoming().creatorUserId == existing().creatorUserId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            request.auth.uid == existing().creatorUserId &&
+            existing().status == 'pending' &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            request.auth.uid != existing().creatorUserId &&
+            existing().status == 'pending' &&
+            incoming().status == 'accepted' &&
+            incoming().gameId != '' &&
+            existsAfter(/databases/$(database)/documents/online_games/$(incoming().gameId)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'gameId', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isVerifiedUser() &&
+        isValidId(inviteCode) &&
+        (request.auth.uid == existing().creatorUserId || isAdmin());
+    }
+
+    // Live Online 1v1 Chess Games
+    match /online_games/{gameId} {
+      allow get: if isVerifiedUser() && isValidId(gameId);
+      allow list: if isVerifiedUser() &&
+        (
+          existing().status == 'active' ||
+          request.auth.uid in existing().participants ||
+          isAdmin()
+        );
+
+      allow create: if isVerifiedUser() &&
+        isValidId(gameId) &&
+        isValidOnlineGame(incoming(), gameId) &&
+        (request.auth.uid == incoming().whiteUserId || request.auth.uid == incoming().blackUserId) &&
+        incoming().status == 'active' &&
+        incoming().result == '*' &&
+        incoming().reason == '' &&
+        incoming().moves.size() == 0 &&
+        incoming().drawOfferFrom == '' &&
+        incoming().rematchFrom == '' &&
+        incoming().nextRematchGameId == '' &&
+        incoming().serverCreatedAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidId(gameId) &&
+        isValidOnlineGame(incoming(), gameId) &&
+        incoming().id == existing().id &&
+        incoming().whiteUserId == existing().whiteUserId &&
+        incoming().blackUserId == existing().blackUserId &&
+        incoming().participants == existing().participants &&
+        incoming().timeControlId == existing().timeControlId &&
+        incoming().rated == existing().rated &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().serverCreatedAt == existing().serverCreatedAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isGameParticipant(existing()) &&
+            existing().status == 'active' &&
+            (
+              // Action: Play legal move (optionally finishing rated game)
+              (
+                incoming().moves.size() == existing().moves.size() + 1 &&
+                (
+                  incoming().status != 'active' ||
+                  (incoming().whiteRating == existing().whiteRating && incoming().blackRating == existing().blackRating)
+                ) &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'fen', 'moves', 'whiteMs', 'blackMs', 'lastMoveAt',
+                  'drawOfferFrom', 'status', 'result', 'reason',
+                  'whiteRating', 'blackRating', 'updatedAt'
+                ])
+              ) ||
+              // Action: Draw offer / accept / decline
+              (
+                incoming().whiteRating == existing().whiteRating &&
+                incoming().blackRating == existing().blackRating &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'drawOfferFrom', 'status', 'result', 'reason', 'updatedAt'
+                ])
+              ) ||
+              // Action: Resign / abort / timeout
+              (
+                incoming().status in ['completed', 'abandoned'] &&
+                incoming().result in ['1-0', '0-1', '1/2-1/2'] &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'result', 'reason', 'whiteMs', 'blackMs',
+                  'drawOfferFrom', 'whiteRating', 'blackRating', 'updatedAt'
+                ])
+              )
+            )
+          ) ||
+          // Action: Post-game rematch request / atomic accept
+          (
+            isGameParticipant(existing()) &&
+            existing().status != 'active' &&
+            incoming().status == existing().status &&
+            incoming().result == existing().result &&
+            incoming().reason == existing().reason &&
+            (
+              incoming().nextRematchGameId == '' ||
+              existsAfter(/databases/$(database)/documents/online_games/$(incoming().nextRematchGameId))
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'rematchFrom', 'nextRematchGameId', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+
+      // In-game chat & emoji reactions subcollection (Master Gate + Zero get() in list)
+      match /chat/{messageId} {
+        allow get, list: if isVerifiedUser() &&
+          isValidId(gameId) &&
+          (request.auth.uid in existing().participants || isAdmin());
+
+        allow create: if isVerifiedUser() &&
+          isValidId(gameId) &&
+          isValidId(messageId) &&
+          isValidGameChatMessage(incoming(), messageId) &&
+          incoming().senderId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/online_games/$(gameId)) &&
+          incoming().participants == get(/databases/$(database)/documents/online_games/$(gameId)).data.participants &&
+          request.auth.uid in get(/databases/$(database)/documents/online_games/$(gameId)).data.participants;
+
+        allow update, delete: if false;
+      }
     }
   }
 }

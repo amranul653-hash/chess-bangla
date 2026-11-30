@@ -100,14 +100,27 @@ import type {
   PlayerColor,
   TimeControlId,
 } from '../types/chess';
+import { INITIAL_ELO_RATING } from '../config/analysis';
 import {
   canAbortOnlineGame,
   computeLiveOnlineClocks,
   normalizeGuestPlayerId,
   onlineRoomToGameSummary,
   resolveOnlinePlayerColor,
+  type OnlineGameRoom,
 } from '../lib/online/onlineMatchHelpers';
-import type { OnlineGameRoom } from '../lib/server/onlineStore';
+import {
+  abortOnlineGame,
+  claimOnlineTimeout,
+  formatFirestoreUiError,
+  getOnlineGameById,
+  offerOrRespondOnlineDraw,
+  requestOrAcceptOnlineRematch,
+  resignOnlineGame,
+  sendOnlineChatOrReaction,
+  submitOnlineMove,
+  subscribeOnlineGameWithChat,
+} from '../lib/online/firestoreOnlineService';
 
 type PlayTab = GameMode | 'coach' | 'saved' | 'hub';
 
@@ -205,6 +218,7 @@ export const PlayPage: React.FC = () => {
   const [dismissedOnlineResultId, setDismissedOnlineResultId] = useState<string | null>(null);
   const savedOnlineGameIdsRef = useRef<Set<string>>(new Set());
   const leftOnlineGameIdsRef = useRef<Set<string>>(new Set());
+  const timeoutClaimedGameIdRef = useRef<string | null>(null);
 
   const guestSessionId = useMemo(() => {
     const key = 'cb_online_guest_id';
@@ -513,38 +527,36 @@ export const PlayPage: React.FC = () => {
     [setSearchParams]
   );
 
-  // Deep-link support for /play?mode=online&game=<id> (only when no online game is active)
+  // Deep-link support for /play?mode=online&game=<id> (only for signed-in users when no game is active)
   useEffect(() => {
     const gameIdParam = searchParams.get('game');
     if (
       !gameIdParam ||
+      user.isGuest ||
       onlineGame ||
       leftOnlineGameIdsRef.current.has(gameIdParam)
     ) {
       return;
     }
     let cancelled = false;
-    fetch(`/api/online/games/${encodeURIComponent(gameIdParam)}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (!cancelled && d?.game && !leftOnlineGameIdsRef.current.has(gameIdParam)) {
-          handleJoinOnlineGame(d.game as OnlineGameRoom);
+    void getOnlineGameById(gameIdParam)
+      .then((loaded) => {
+        if (!cancelled && loaded && !leftOnlineGameIdsRef.current.has(gameIdParam)) {
+          handleJoinOnlineGame(loaded);
         }
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
-  }, [searchParams, onlineGame, handleJoinOnlineGame]);
+  }, [searchParams, user.isGuest, onlineGame, handleJoinOnlineGame]);
 
-  // Real-time WebSocket + SSE dual sync for active Online 1v1 game
+  // Real-time Firebase Firestore onSnapshot sync for active Online 1v1 game & chat
   useEffect(() => {
-    if (!onlineGame?.id) return;
+    if (!onlineGame?.id || user.isGuest) return;
     const gameId = onlineGame.id;
     let disposed = false;
     let rematchFollowed = false;
-    let wsReconnectTimer: number | null = null;
-    let ws: WebSocket | null = null;
 
     const applyUpdate = (updated: OnlineGameRoom) => {
       if (disposed || updated.id !== gameId) return;
@@ -553,11 +565,10 @@ export const PlayPage: React.FC = () => {
       setViewPly(null);
       if (updated.nextRematchGameId && !rematchFollowed) {
         rematchFollowed = true;
-        fetch(`/api/online/games/${encodeURIComponent(updated.nextRematchGameId)}`)
-          .then((r) => (r.ok ? r.json() : null))
-          .then((d) => {
-            if (!disposed && d?.game) {
-              handleJoinOnlineGame(d.game as OnlineGameRoom);
+        void getOnlineGameById(updated.nextRematchGameId)
+          .then((rematchRoom) => {
+            if (!disposed && rematchRoom) {
+              handleJoinOnlineGame(rematchRoom);
             }
           })
           .catch(() => {
@@ -566,63 +577,30 @@ export const PlayPage: React.FC = () => {
       }
     };
 
-    const connectWs = () => {
-      if (disposed || typeof window === 'undefined') return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const qs = new URLSearchParams({
-        playerId: playerIdentity.id,
-        playerName: playerIdentity.name,
-      });
-      const socket = new WebSocket(`${proto}//${window.location.host}/ws/online?${qs.toString()}`);
-      ws = socket;
-      socket.onopen = () => {
-        if (disposed) {
-          socket.close();
-          return;
-        }
-        socket.send(JSON.stringify({ type: 'subscribe_game', gameId }));
-      };
-      socket.onmessage = (event) => {
-        try {
-          const payload = JSON.parse(event.data as string) as {
-            type?: string;
-            game?: OnlineGameRoom;
-          };
-          if (payload.type === 'game_state' && payload.game) {
-            applyUpdate(payload.game);
-          }
-        } catch {
-          // ignore invalid frame
-        }
-      };
-      socket.onclose = () => {
-        if (!disposed) {
-          wsReconnectTimer = window.setTimeout(connectWs, 2500);
-        }
-      };
-    };
-
-    connectWs();
-
-    const es = new EventSource(`/api/online/games/${encodeURIComponent(gameId)}/stream`);
-    es.onmessage = (e) => {
-      try {
-        const updated = JSON.parse(e.data) as OnlineGameRoom;
-        applyUpdate(updated);
-      } catch {
-        // ignore parse issue
+    const unsubscribe = subscribeOnlineGameWithChat(
+      gameId,
+      playerIdentity.id,
+      applyUpdate,
+      (err) => {
+        if (disposed) return;
+        setOnlineActionError(
+          formatFirestoreUiError(
+            err,
+            language,
+            'Lost live Firestore connection for this match.',
+            'এই ম্যাচের লাইভ Firestore সংযোগ বিচ্ছিন্ন হয়েছে।'
+          )
+        );
       }
-    };
+    );
 
     return () => {
       disposed = true;
-      if (wsReconnectTimer) window.clearTimeout(wsReconnectTimer);
-      ws?.close();
-      es.close();
+      unsubscribe();
     };
-  }, [onlineGame?.id, playerIdentity.id, playerIdentity.name, handleJoinOnlineGame]);
+  }, [onlineGame?.id, playerIdentity.id, user.isGuest, language, handleJoinOnlineGame]);
 
-  // Live clock ticker during active timed online matches
+  // Live clock ticker + automatic timeout finalization during active timed online matches
   useEffect(() => {
     if (
       activeTab !== 'online' ||
@@ -632,12 +610,27 @@ export const PlayPage: React.FC = () => {
     ) {
       return;
     }
-    setOnlineNowMs(Date.now());
-    const timer = window.setInterval(() => {
-      setOnlineNowMs(Date.now());
-    }, 400);
+    const tick = () => {
+      const now = Date.now();
+      setOnlineNowMs(now);
+      const clocks = computeLiveOnlineClocks(onlineGame, now);
+      if (
+        clocks.timedOutColor &&
+        timeoutClaimedGameIdRef.current !== onlineGame.id &&
+        resolveOnlinePlayerColor(onlineGame, playerIdentity.id)
+      ) {
+        timeoutClaimedGameIdRef.current = onlineGame.id;
+        void claimOnlineTimeout(onlineGame.id).then((updated) => {
+          if (updated) {
+            setOnlineGame(updated);
+          }
+        });
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 400);
     return () => window.clearInterval(timer);
-  }, [activeTab, onlineGame?.id, onlineGame?.status, onlineGame?.moves.length, onlineGame?.lastMoveAt]);
+  }, [activeTab, onlineGame, playerIdentity.id]);
 
   // Persist finished online match once to Saved Games & Progress
   useEffect(() => {
@@ -823,27 +816,29 @@ export const PlayPage: React.FC = () => {
       }
       setOnlineActionError(null);
       try {
-        const res = await fetch(`/api/online/games/${onlineGame.id}/move`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-cb-player-id': playerIdentity.id,
-            'x-cb-player-name': encodeURIComponent(playerIdentity.name),
-          },
-          body: JSON.stringify({ from, to }),
+        const updated = await submitOnlineMove({
+          gameId: onlineGame.id,
+          actorId: playerIdentity.id,
+          from,
+          to,
         });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data.game) {
-          setOnlineGame(data.game);
-          setOnlineNowMs(Date.now());
-        } else if (!res.ok) {
-          setOnlineActionError(
-            data.error || (language === 'bn' ? 'চালটি গ্রহণ করা যায়নি' : 'Move could not be played')
-          );
-        }
-      } catch {
+        setOnlineGame((prev) =>
+          prev
+            ? {
+                ...updated,
+                chatMessages: prev.chatMessages,
+              }
+            : updated
+        );
+        setOnlineNowMs(Date.now());
+      } catch (err) {
         setOnlineActionError(
-          language === 'bn' ? 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন' : 'Network error sending move'
+          formatFirestoreUiError(
+            err,
+            language,
+            'Move could not be played',
+            'চালটি গ্রহণ করা যায়নি'
+          )
         );
       }
       return;
@@ -871,27 +866,30 @@ export const PlayPage: React.FC = () => {
     if (activeTab === 'online' && onlineGame) {
       setOnlineActionError(null);
       try {
-        const res = await fetch(`/api/online/games/${onlineGame.id}/move`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-cb-player-id': playerIdentity.id,
-            'x-cb-player-name': encodeURIComponent(playerIdentity.name),
-          },
-          body: JSON.stringify({ from, to, promotion: piece }),
+        const updated = await submitOnlineMove({
+          gameId: onlineGame.id,
+          actorId: playerIdentity.id,
+          from,
+          to,
+          promotion: piece,
         });
-        const data = await res.json().catch(() => ({}));
-        if (res.ok && data.game) {
-          setOnlineGame(data.game);
-          setOnlineNowMs(Date.now());
-        } else if (!res.ok) {
-          setOnlineActionError(
-            data.error || (language === 'bn' ? 'প্রোমোশন ব্যর্থ হয়েছে' : 'Promotion move rejected')
-          );
-        }
-      } catch {
+        setOnlineGame((prev) =>
+          prev
+            ? {
+                ...updated,
+                chatMessages: prev.chatMessages,
+              }
+            : updated
+        );
+        setOnlineNowMs(Date.now());
+      } catch (err) {
         setOnlineActionError(
-          language === 'bn' ? 'সার্ভারের সাথে সংযোগ বিচ্ছিন্ন' : 'Network error sending move'
+          formatFirestoreUiError(
+            err,
+            language,
+            'Promotion move rejected',
+            'প্রোমোশন ব্যর্থ হয়েছে'
+          )
         );
       }
       return;
@@ -994,21 +992,27 @@ export const PlayPage: React.FC = () => {
     if (!onlineGame) return;
     setOnlineActionError(null);
     try {
-      const res = await fetch(`/api/online/games/${onlineGame.id}/abort`, {
-        method: 'POST',
-        headers: {
-          'x-cb-player-id': playerIdentity.id,
-          'x-cb-player-name': encodeURIComponent(playerIdentity.name),
-        },
+      const updated = await abortOnlineGame({
+        gameId: onlineGame.id,
+        actorId: playerIdentity.id,
       });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok && data.game) {
-        setOnlineGame(data.game);
-      } else {
-        setOnlineActionError(data.error || 'Could not abort match');
-      }
-    } catch {
-      setOnlineActionError('Network error');
+      setOnlineGame((prev) =>
+        prev
+          ? {
+              ...updated,
+              chatMessages: prev.chatMessages,
+            }
+          : updated
+      );
+    } catch (err) {
+      setOnlineActionError(
+        formatFirestoreUiError(
+          err,
+          language,
+          'Could not abort match',
+          'ম্যাচ বাতিল করা যায়নি'
+        )
+      );
     }
   };
 
@@ -1016,25 +1020,31 @@ export const PlayPage: React.FC = () => {
     if (!onlineGame) return;
     setOnlineActionError(null);
     try {
-      const res = await fetch(`/api/online/games/${onlineGame.id}/rematch`, {
-        method: 'POST',
-        headers: {
-          'x-cb-player-id': playerIdentity.id,
-          'x-cb-player-name': encodeURIComponent(playerIdentity.name),
-        },
+      const res = await requestOrAcceptOnlineRematch({
+        gameId: onlineGame.id,
+        actorId: playerIdentity.id,
       });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) {
-        if (data.rematchGame) {
-          handleJoinOnlineGame(data.rematchGame as OnlineGameRoom);
-        } else if (data.game) {
-          setOnlineGame(data.game as OnlineGameRoom);
-        }
+      if (res.rematchGame) {
+        handleJoinOnlineGame(res.rematchGame);
       } else {
-        setOnlineActionError(data.error || 'Could not request rematch');
+        setOnlineGame((prev) =>
+          prev
+            ? {
+                ...res.game,
+                chatMessages: prev.chatMessages,
+              }
+            : res.game
+        );
       }
-    } catch {
-      setOnlineActionError('Network error');
+    } catch (err) {
+      setOnlineActionError(
+        formatFirestoreUiError(
+          err,
+          language,
+          'Could not request rematch',
+          'রিম্যাচ অনুরোধ পাঠানো যায়নি'
+        )
+      );
     }
   };
 
@@ -1521,19 +1531,17 @@ export const PlayPage: React.FC = () => {
     if (activeTab === 'online' && onlineGame) {
       const clientMsgId = `onl-chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       try {
-        const res = await fetch(`/api/online/games/${onlineGame.id}/chat`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-cb-player-id': playerIdentity.id,
-            'x-cb-player-name': encodeURIComponent(playerIdentity.name),
+        return await sendOnlineChatOrReaction({
+          game: onlineGame,
+          actor: {
+            id: playerIdentity.id,
+            displayName: playerIdentity.name,
+            rating: user.ratings?.rapid ?? INITIAL_ELO_RATING,
           },
-          body: JSON.stringify({ kind: 'chat', clientMsgId, text: clean }),
+          kind: 'chat',
+          clientMsgId,
+          text: clean,
         });
-        if (!res.ok) return false;
-        const data = await res.json();
-        if (data.game) setOnlineGame(data.game);
-        return true;
       } catch {
         return false;
       }
@@ -1574,19 +1582,17 @@ export const PlayPage: React.FC = () => {
     if (activeTab === 'online' && onlineGame) {
       const clientMsgId = `onl-emoji-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       try {
-        const res = await fetch(`/api/online/games/${onlineGame.id}/chat`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-cb-player-id': playerIdentity.id,
-            'x-cb-player-name': encodeURIComponent(playerIdentity.name),
+        return await sendOnlineChatOrReaction({
+          game: onlineGame,
+          actor: {
+            id: playerIdentity.id,
+            displayName: playerIdentity.name,
+            rating: user.ratings?.rapid ?? INITIAL_ELO_RATING,
           },
-          body: JSON.stringify({ kind: 'emoji', clientMsgId, reactionId: reaction.id }),
+          kind: 'emoji',
+          clientMsgId,
+          reactionId: reaction.id,
         });
-        if (!res.ok) return false;
-        const data = await res.json();
-        if (data.game) setOnlineGame(data.game);
-        return true;
       } catch {
         return false;
       }
@@ -2136,15 +2142,26 @@ export const PlayPage: React.FC = () => {
                       onClick={() => {
                         if (activeTab === 'lan') lanHook.respondDrawLan(true);
                         else if (onlineGame) {
-                          void fetch(`/api/online/games/${onlineGame.id}/draw`, {
-                            method: 'POST',
-                            headers: {
-                              'Content-Type': 'application/json',
-                              'x-cb-player-id': playerIdentity.id,
-                              'x-cb-player-name': encodeURIComponent(playerIdentity.name),
-                            },
-                            body: JSON.stringify({ action: 'accept' }),
-                          });
+                          void offerOrRespondOnlineDraw({
+                            gameId: onlineGame.id,
+                            actorId: playerIdentity.id,
+                            action: 'accept',
+                          })
+                            .then((updated) =>
+                              setOnlineGame((prev) =>
+                                prev ? { ...updated, chatMessages: prev.chatMessages } : updated
+                              )
+                            )
+                            .catch((err) =>
+                              setOnlineActionError(
+                                formatFirestoreUiError(
+                                  err,
+                                  language,
+                                  'Could not accept draw offer',
+                                  'ড্র প্রস্তাব গ্রহণ করা যায়নি'
+                                )
+                              )
+                            );
                         }
                       }}
                       className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-bold"
@@ -2156,15 +2173,26 @@ export const PlayPage: React.FC = () => {
                       onClick={() => {
                         if (activeTab === 'lan') lanHook.respondDrawLan(false);
                         else if (onlineGame) {
-                          void fetch(`/api/online/games/${onlineGame.id}/draw`, {
-                            method: 'POST',
-                            headers: {
-                              'Content-Type': 'application/json',
-                              'x-cb-player-id': playerIdentity.id,
-                              'x-cb-player-name': encodeURIComponent(playerIdentity.name),
-                            },
-                            body: JSON.stringify({ action: 'decline' }),
-                          });
+                          void offerOrRespondOnlineDraw({
+                            gameId: onlineGame.id,
+                            actorId: playerIdentity.id,
+                            action: 'decline',
+                          })
+                            .then((updated) =>
+                              setOnlineGame((prev) =>
+                                prev ? { ...updated, chatMessages: prev.chatMessages } : updated
+                              )
+                            )
+                            .catch((err) =>
+                              setOnlineActionError(
+                                formatFirestoreUiError(
+                                  err,
+                                  language,
+                                  'Could not decline draw offer',
+                                  'ড্র প্রস্তাব প্রত্যাখ্যান করা যায়নি'
+                                )
+                              )
+                            );
                         }
                       }}
                       className="px-2.5 py-1 rounded-lg border border-slate-600"
@@ -2570,18 +2598,22 @@ export const PlayPage: React.FC = () => {
                 lanHook.resignLan();
               } else if (activeTab === 'online' && onlineGame) {
                 try {
-                  const res = await fetch(`/api/online/games/${onlineGame.id}/resign`, {
-                    method: 'POST',
-                    headers: {
-                      'x-cb-player-id': playerIdentity.id,
-                      'x-cb-player-name': encodeURIComponent(playerIdentity.name),
-                    },
+                  const updated = await resignOnlineGame({
+                    gameId: onlineGame.id,
+                    actorId: playerIdentity.id,
                   });
-                  const data = await res.json().catch(() => ({}));
-                  if (res.ok && data.game) setOnlineGame(data.game);
-                  else if (!res.ok) setOnlineActionError(data.error || 'Could not resign');
-                } catch {
-                  setOnlineActionError('Network error');
+                  setOnlineGame((prev) =>
+                    prev ? { ...updated, chatMessages: prev.chatMessages } : updated
+                  );
+                } catch (err) {
+                  setOnlineActionError(
+                    formatFirestoreUiError(
+                      err,
+                      language,
+                      'Could not resign match',
+                      'খেলা ত্যাগ করা যায়নি'
+                    )
+                  );
                 }
               } else {
                 const winner: Exclude<GameResult, '*'> =
@@ -2618,20 +2650,23 @@ export const PlayPage: React.FC = () => {
                 lanHook.offerDrawLan();
               } else if (activeTab === 'online' && onlineGame) {
                 try {
-                  const res = await fetch(`/api/online/games/${onlineGame.id}/draw`, {
-                    method: 'POST',
-                    headers: {
-                      'Content-Type': 'application/json',
-                      'x-cb-player-id': playerIdentity.id,
-                      'x-cb-player-name': encodeURIComponent(playerIdentity.name),
-                    },
-                    body: JSON.stringify({ action: 'offer' }),
+                  const updated = await offerOrRespondOnlineDraw({
+                    gameId: onlineGame.id,
+                    actorId: playerIdentity.id,
+                    action: 'offer',
                   });
-                  const data = await res.json().catch(() => ({}));
-                  if (res.ok && data.game) setOnlineGame(data.game);
-                  else if (!res.ok) setOnlineActionError(data.error || 'Could not offer draw');
-                } catch {
-                  setOnlineActionError('Network error');
+                  setOnlineGame((prev) =>
+                    prev ? { ...updated, chatMessages: prev.chatMessages } : updated
+                  );
+                } catch (err) {
+                  setOnlineActionError(
+                    formatFirestoreUiError(
+                      err,
+                      language,
+                      'Could not offer draw',
+                      'ড্র প্রস্তাব পাঠানো যায়নি'
+                    )
+                  );
                 }
               } else {
                 finalizeLocalOrComputerGame('1/2-1/2', 'draw_agreement');

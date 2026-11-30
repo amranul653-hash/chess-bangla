@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
@@ -13,19 +13,30 @@ import {
   X,
 } from 'lucide-react';
 import type { TimeControlId } from '../../types/chess';
+import { INITIAL_ELO_RATING } from '../../config/analysis';
 import { TIME_CONTROLS } from '../../lib/chess/clock';
-import { buildOnlineInviteUrl } from '../../lib/online/onlineMatchHelpers';
+import {
+  buildOnlineInviteUrl,
+  type OnlineGameRoom,
+  type OnlineWaitingPlayer,
+} from '../../lib/online/onlineMatchHelpers';
+import {
+  acceptLobbyChallenge,
+  acceptPrivateInvite,
+  cancelMatchmakingQueue,
+  cancelPrivateInvite,
+  createPrivateInvite,
+  findActiveOnlineState,
+  formatFirestoreUiError,
+  getPrivateInviteStatus,
+  joinMatchmakingQueue,
+  subscribeInviteAccepted,
+  subscribeOnlineLobby,
+  subscribeQueueMatch,
+  type OnlineActor,
+} from '../../lib/online/firestoreOnlineService';
 import { useApp } from '../../lib/i18n/useTranslation';
-import type { OnlineGameRoom } from '../../lib/server/onlineStore';
-
-interface WaitingPlayerItem {
-  userId: string;
-  displayName: string;
-  rating: number;
-  timeControlId: TimeControlId;
-  rated: boolean;
-  joinedAt: number;
-}
+import { GoogleGIcon } from '../ui/GoogleBrandIcon';
 
 interface OnlineArenaPanelProps {
   activeGame: OnlineGameRoom | null;
@@ -35,6 +46,8 @@ interface OnlineArenaPanelProps {
   onGameJoined: (game: OnlineGameRoom) => void;
 }
 
+const PENDING_INVITE_STORAGE_PREFIX = 'cb_online_pending_invite_';
+
 export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
   activeGame,
   playerIdentity,
@@ -42,7 +55,7 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
   initialTimeControlId = '10m',
   onGameJoined,
 }) => {
-  const { language, user } = useApp();
+  const { language, user, signInWithGoogle, authBusy, authError } = useApp();
   const [timeControlId, setTimeControlId] = useState<TimeControlId>(initialTimeControlId);
   const [rated, setRated] = useState(false);
   const [inviteColor, setInviteColor] = useState<'w' | 'b' | 'random'>('random');
@@ -50,21 +63,27 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
     initialInviteCode ? initialInviteCode.trim().toUpperCase() : ''
   );
   const [searching, setSearching] = useState(false);
+  const [busyAction, setBusyAction] = useState<'queue' | 'create' | 'join' | null>(null);
   const [createdInviteCode, setCreatedInviteCode] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [wsConnected, setWsConnected] = useState(false);
-  const [waitingPlayers, setWaitingPlayers] = useState<WaitingPlayerItem[]>([]);
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [waitingPlayers, setWaitingPlayers] = useState<OnlineWaitingPlayer[]>([]);
   const [activeGamesCount, setActiveGamesCount] = useState(0);
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
-  const pollRef = useRef<number | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
-  const searchingRef = useRef(false);
 
-  useEffect(() => {
-    searchingRef.current = searching;
-  }, [searching]);
+  const isVerifiedAccount = !user.isGuest;
+  const inviteStorageKey = `${PENDING_INVITE_STORAGE_PREFIX}${playerIdentity.id}`;
+
+  const actor = useMemo<OnlineActor>(
+    () => ({
+      id: playerIdentity.id,
+      displayName: playerIdentity.name,
+      rating: user.ratings?.rapid ?? INITIAL_ELO_RATING,
+    }),
+    [playerIdentity.id, playerIdentity.name, user.ratings?.rapid]
+  );
 
   useEffect(() => {
     setTimeControlId(initialTimeControlId);
@@ -76,224 +95,179 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
     }
   }, [initialInviteCode]);
 
-  const headers = useMemo(
-    () => ({
-      'Content-Type': 'application/json',
-      'x-cb-player-id': playerIdentity.id,
-      'x-cb-player-name': encodeURIComponent(playerIdentity.name),
-    }),
-    [playerIdentity.id, playerIdentity.name]
-  );
-
-  const refreshLobbySnapshot = useCallback(async () => {
-    try {
-      const res = await fetch('/api/online/lobby', { headers });
-      if (!res.ok) return;
-      const data = (await res.json()) as {
-        activeGamesCount?: number;
-        waitingPlayers?: WaitingPlayerItem[];
-      };
-      setActiveGamesCount(data.activeGamesCount ?? 0);
-      setWaitingPlayers(data.waitingPlayers ?? []);
-    } catch {
-      // ignore transient offline error
-    }
-  }, [headers]);
-
-  // Restore any active online game, pending invite, or queue state on mount
+  // Reset transient lobby state when user signs out
   useEffect(() => {
-    if (activeGame) return;
+    if (!isVerifiedAccount) {
+      setLiveConnected(false);
+      setSearching(false);
+      setCreatedInviteCode(null);
+      setWaitingPlayers([]);
+      setActiveGamesCount(0);
+    }
+  }, [isVerifiedAccount]);
+
+  // Restore any active online game, pending invite, or queue state from Firestore on mount
+  useEffect(() => {
+    if (activeGame || !isVerifiedAccount) return;
     let cancelled = false;
+
     const syncActive = async () => {
       try {
-        const res = await fetch('/api/online/active', { headers });
-        if (!res.ok || cancelled) return;
-        const data = (await res.json()) as {
-          game?: OnlineGameRoom | null;
-          pendingInvite?: { code: string; timeControlId: TimeControlId } | null;
-          inQueue?: boolean;
-        };
+        const state = await findActiveOnlineState(playerIdentity.id);
         if (cancelled) return;
-        if (data.game) {
-          onGameJoined(data.game);
+        if (state.game) {
+          onGameJoined(state.game);
           return;
         }
-        if (data.pendingInvite?.code) {
-          setCreatedInviteCode(data.pendingInvite.code);
-        }
-        if (data.inQueue) {
+        if (state.waitingInQueue) {
           setSearching(true);
           setStatusMessage(
             language === 'bn' ? 'প্রতিপক্ষ খোঁজা হচ্ছে…' : 'Searching for opponent…'
           );
         }
+
+        const storedInvite =
+          typeof window !== 'undefined' ? window.localStorage.getItem(inviteStorageKey) : null;
+        if (storedInvite) {
+          const inviteState = await getPrivateInviteStatus(storedInvite);
+          if (cancelled) return;
+          if (inviteState?.status === 'accepted' && inviteState.game) {
+            window.localStorage.removeItem(inviteStorageKey);
+            onGameJoined(inviteState.game);
+          } else if (inviteState?.status === 'pending') {
+            setCreatedInviteCode(storedInvite);
+          } else {
+            window.localStorage.removeItem(inviteStorageKey);
+          }
+        }
       } catch {
-        // ignore
+        // Lobby snapshot listener will report any connection/permission issue
       }
     };
+
     void syncActive();
-    void refreshLobbySnapshot();
     return () => {
       cancelled = true;
     };
-  }, [activeGame, headers, language, onGameJoined, refreshLobbySnapshot]);
+  }, [activeGame, inviteStorageKey, isVerifiedAccount, language, onGameJoined, playerIdentity.id]);
 
-  // Real-time WebSocket connection for Lobby updates & Instant Invite Acceptance
+  // Real-time Firestore onSnapshot subscription for Live Lobby & Active Match Count
   useEffect(() => {
-    if (activeGame) return;
-    let disposed = false;
-    let reconnectTimer: number | null = null;
+    if (activeGame || !isVerifiedAccount) return;
 
-    const connect = () => {
-      if (disposed || typeof window === 'undefined') return;
-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const qs = new URLSearchParams({
-        playerId: playerIdentity.id,
-        playerName: playerIdentity.name,
-      });
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws/online?${qs.toString()}`);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        if (disposed) {
-          ws.close();
-          return;
-        }
-        setWsConnected(true);
-        ws.send(JSON.stringify({ type: 'subscribe_lobby' }));
-        if (createdInviteCode) {
-          ws.send(JSON.stringify({ type: 'subscribe_invite', code: createdInviteCode }));
-        }
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data as string) as {
-            type?: string;
-            activeGamesCount?: number;
-            waitingPlayers?: WaitingPlayerItem[];
-            game?: OnlineGameRoom;
-          };
-          if (msg.type === 'lobby_state') {
-            setActiveGamesCount(msg.activeGamesCount ?? 0);
-            setWaitingPlayers(msg.waitingPlayers ?? []);
-            if (searchingRef.current) {
-              void fetch('/api/online/queue/status', { headers })
-                .then((r) => (r.ok ? r.json() : null))
-                .then((d) => {
-                  if (d?.matched && d?.game) {
-                    setSearching(false);
-                    onGameJoined(d.game);
-                  }
-                })
-                .catch(() => undefined);
-            }
-          } else if (msg.type === 'invite_accepted' && msg.game) {
-            setCreatedInviteCode(null);
-            onGameJoined(msg.game);
-          }
-        } catch {
-          // ignore invalid frame
-        }
-      };
-
-      ws.onclose = () => {
-        setWsConnected(false);
-        if (!disposed) {
-          reconnectTimer = window.setTimeout(connect, 2200);
-        }
-      };
-
-      ws.onerror = () => {
-        setWsConnected(false);
-      };
-    };
-
-    connect();
-    return () => {
-      disposed = true;
-      if (reconnectTimer) window.clearTimeout(reconnectTimer);
-      wsRef.current?.close();
-      wsRef.current = null;
-    };
-  }, [activeGame, createdInviteCode, onGameJoined, playerIdentity.id, playerIdentity.name]);
-
-  // Fallback poll while waiting in queue or invite (plus when WS disconnected)
-  useEffect(() => {
-    if (activeGame || (!searching && !createdInviteCode)) {
-      if (pollRef.current) {
-        window.clearInterval(pollRef.current);
-        pollRef.current = null;
+    const unsubscribe = subscribeOnlineLobby(
+      (snapshot) => {
+        setLiveConnected(true);
+        setActiveGamesCount(snapshot.activeGamesCount);
+        setWaitingPlayers(snapshot.waitingPlayers);
+      },
+      (err) => {
+        setLiveConnected(false);
+        setErrorMsg(
+          formatFirestoreUiError(
+            err,
+            language,
+            'Could not connect to live Firestore lobby.',
+            'Firebase Firestore লাইভ লবিতে সংযোগ করা যাচ্ছে না।'
+          )
+        );
       }
-      return;
-    }
-
-    pollRef.current = window.setInterval(async () => {
-      try {
-        if (searching) {
-          const res = await fetch('/api/online/queue/status', { headers });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.matched && data.game) {
-              setSearching(false);
-              setStatusMessage(
-                language === 'bn' ? 'প্রতিপক্ষ পাওয়া গেছে!' : 'Match found! Starting game.'
-              );
-              onGameJoined(data.game);
-            }
-          }
-        } else if (createdInviteCode) {
-          const res = await fetch(`/api/online/invites/${createdInviteCode}`, { headers });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.game) {
-              setCreatedInviteCode(null);
-              onGameJoined(data.game);
-            }
-          }
-        }
-      } catch {
-        // ignore transient poll error
-      }
-    }, 1500);
+    );
 
     return () => {
-      if (pollRef.current) {
-        window.clearInterval(pollRef.current);
-        pollRef.current = null;
-      }
+      unsubscribe();
     };
-  }, [activeGame, searching, createdInviteCode, headers, language, onGameJoined]);
+  }, [activeGame, isVerifiedAccount, language]);
+
+  // Real-time Firestore listener when waiting in Quick Match queue
+  useEffect(() => {
+    if (activeGame || !isVerifiedAccount || !searching) return;
+
+    const unsubscribe = subscribeQueueMatch(
+      playerIdentity.id,
+      (game) => {
+        setSearching(false);
+        setStatusMessage(
+          language === 'bn' ? 'প্রতিপক্ষ পাওয়া গেছে!' : 'Match found! Starting game.'
+        );
+        onGameJoined(game);
+      },
+      (err) => {
+        setErrorMsg(
+          formatFirestoreUiError(
+            err,
+            language,
+            'Lost queue connection.',
+            'ম্যাচমেকিং সংযোগ বিচ্ছিন্ন হয়েছে।'
+          )
+        );
+      }
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, [activeGame, isVerifiedAccount, language, onGameJoined, playerIdentity.id, searching]);
+
+  // Real-time Firestore listener for private room invite acceptance
+  useEffect(() => {
+    if (activeGame || !isVerifiedAccount || !createdInviteCode) return;
+
+    const unsubscribe = subscribeInviteAccepted(
+      createdInviteCode,
+      (game) => {
+        if (typeof window !== 'undefined') {
+          window.localStorage.removeItem(inviteStorageKey);
+        }
+        setCreatedInviteCode(null);
+        onGameJoined(game);
+      },
+      (err) => {
+        setErrorMsg(
+          formatFirestoreUiError(
+            err,
+            language,
+            'Could not monitor room invite status.',
+            'রুম কোডের অবস্থা পর্যবেক্ষণ করা যায়নি।'
+          )
+        );
+      }
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, [activeGame, createdInviteCode, inviteStorageKey, isVerifiedAccount, language, onGameJoined]);
 
   const handleQuickMatch = async () => {
+    if (!isVerifiedAccount) return;
     setErrorMsg(null);
+    setBusyAction('queue');
     setStatusMessage(language === 'bn' ? 'প্রতিপক্ষ খোঁজা হচ্ছে…' : 'Searching for opponent…');
     try {
-      const res = await fetch('/api/online/queue/join', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ timeControlId, rated: !user.isGuest && rated }),
+      const res = await joinMatchmakingQueue({
+        actor,
+        timeControlId,
+        rated,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Matchmaking failed');
-        setStatusMessage(null);
-        return;
-      }
-      if (data.matched && data.game) {
+      if (res.matched && res.game) {
         setSearching(false);
-        onGameJoined(data.game);
+        onGameJoined(res.game);
       } else {
         setSearching(true);
-        void refreshLobbySnapshot();
       }
-    } catch {
+    } catch (err) {
       setErrorMsg(
-        language === 'bn'
-          ? 'অনলাইন সার্ভারের সাথে সংযোগ করা যাচ্ছে না।'
-          : 'Could not reach the online game server.'
+        formatFirestoreUiError(
+          err,
+          language,
+          'Matchmaking failed. Please try again.',
+          'ম্যাচমেকিং ব্যর্থ হয়েছে। অনুগ্রহ করে আবার চেষ্টা করুন।'
+        )
       );
       setStatusMessage(null);
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -301,37 +275,31 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
     setSearching(false);
     setStatusMessage(null);
     try {
-      await fetch('/api/online/queue/cancel', { method: 'POST', headers });
-      void refreshLobbySnapshot();
+      await cancelMatchmakingQueue(playerIdentity.id);
     } catch {
-      // ignore
+      // Ignore cancel error
     }
   };
 
   const handleAcceptChallenge = async (targetUserId: string) => {
+    if (!isVerifiedAccount) return;
     setErrorMsg(null);
     setAcceptingId(targetUserId);
     try {
-      const res = await fetch(
-        `/api/online/queue/accept/${encodeURIComponent(targetUserId)}`,
-        {
-          method: 'POST',
-          headers,
-        }
-      );
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Challenge could not be accepted');
-        void refreshLobbySnapshot();
-        return;
-      }
-      if (data.game) {
-        setSearching(false);
-        onGameJoined(data.game);
-      }
-    } catch {
+      const game = await acceptLobbyChallenge({
+        targetUserId,
+        acceptor: actor,
+      });
+      setSearching(false);
+      onGameJoined(game);
+    } catch (err) {
       setErrorMsg(
-        language === 'bn' ? 'চ্যালেঞ্জ গ্রহণ করা যায়নি।' : 'Could not accept challenge.'
+        formatFirestoreUiError(
+          err,
+          language,
+          'Could not accept challenge.',
+          'চ্যালেঞ্জ গ্রহণ করা যায়নি।'
+        )
       );
     } finally {
       setAcceptingId(null);
@@ -339,27 +307,31 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
   };
 
   const handleCreateInvite = async () => {
+    if (!isVerifiedAccount) return;
     setErrorMsg(null);
+    setBusyAction('create');
     try {
-      const res = await fetch('/api/online/invites', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          timeControlId,
-          color: inviteColor,
-          rated: !user.isGuest && rated,
-        }),
+      const code = await createPrivateInvite({
+        creator: actor,
+        timeControlId,
+        colorPref: inviteColor,
+        rated,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Failed to create room');
-        return;
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(inviteStorageKey, code);
       }
-      setCreatedInviteCode(data.invite.code);
-    } catch {
+      setCreatedInviteCode(code);
+    } catch (err) {
       setErrorMsg(
-        language === 'bn' ? 'সার্ভারের সাথে সংযোগ ব্যর্থ হয়েছে' : 'Failed to reach server'
+        formatFirestoreUiError(
+          err,
+          language,
+          'Failed to create private room.',
+          'প্রাইভেট রুম তৈরি করা যায়নি।'
+        )
       );
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -367,30 +339,39 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
     if (!createdInviteCode) return;
     const code = createdInviteCode;
     setCreatedInviteCode(null);
+    if (typeof window !== 'undefined') {
+      window.localStorage.removeItem(inviteStorageKey);
+    }
     try {
-      await fetch(`/api/online/invites/${code}/cancel`, { method: 'POST', headers });
+      await cancelPrivateInvite(code);
     } catch {
       // ignore
     }
   };
 
   const handleJoinRoom = async () => {
+    if (!isVerifiedAccount) return;
     const clean = joinCode.trim().toUpperCase();
     if (!clean) return;
     setErrorMsg(null);
+    setBusyAction('join');
     try {
-      const res = await fetch(`/api/online/invites/${encodeURIComponent(clean)}/accept`, {
-        method: 'POST',
-        headers,
+      const game = await acceptPrivateInvite({
+        code: clean,
+        joiner: actor,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setErrorMsg(data.error || 'Unable to join room');
-        return;
-      }
-      onGameJoined(data.game);
-    } catch {
-      setErrorMsg(language === 'bn' ? 'রুমে প্রবেশ করা যায়নি' : 'Unable to join room');
+      onGameJoined(game);
+    } catch (err) {
+      setErrorMsg(
+        formatFirestoreUiError(
+          err,
+          language,
+          'Unable to join room.',
+          'রুমে প্রবেশ করা যায়নি।'
+        )
+      );
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -425,21 +406,27 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
               <Globe className="w-4 h-4" />
               <span>
                 {language === 'bn'
-                  ? 'সার্ভার-যাচাইকৃত অনলাইন ১ বনাম ১'
-                  : 'Server-Validated Online 1v1'}
+                  ? 'Firebase রিয়েল-টাইম অনলাইন ১ বনাম ১'
+                  : 'Firebase Real-Time Online 1v1'}
               </span>
             </span>
             <span
               data-testid="online-server-status"
               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                wsConnected
+                !isVerifiedAccount
+                  ? 'bg-slate-500/15 text-slate-400 border border-slate-500/30'
+                  : liveConnected
                   ? 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30'
                   : 'bg-amber-500/15 text-amber-400 border border-amber-500/30'
               }`}
             >
               <Radio className="w-3 h-3" />
               <span>
-                {wsConnected
+                {!isVerifiedAccount
+                  ? language === 'bn'
+                    ? 'সাইন ইন প্রয়োজন'
+                    : 'Sign-In Required'
+                  : liveConnected
                   ? language === 'bn'
                     ? 'লাইভ সংযুক্ত'
                     : 'Live Connected'
@@ -448,11 +435,13 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
                   : 'Connecting…'}
               </span>
             </span>
-            <span className="text-[11px] text-slate-400 tabular-nums">
-              {language === 'bn'
-                ? `${activeGamesCount}টি সক্রিয় ম্যাচ`
-                : `${activeGamesCount} active matches`}
-            </span>
+            {isVerifiedAccount && (
+              <span className="text-[11px] text-slate-400 tabular-nums">
+                {language === 'bn'
+                  ? `${activeGamesCount}টি সক্রিয় ম্যাচ`
+                  : `${activeGamesCount} active matches`}
+              </span>
+            )}
           </div>
           <h2 className="text-lg font-bold mt-1">
             {language === 'bn'
@@ -465,8 +454,9 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
           <select
             aria-label="Online time control"
             value={timeControlId}
+            disabled={!isVerifiedAccount || searching || Boolean(createdInviteCode)}
             onChange={(e) => setTimeControlId(e.target.value as TimeControlId)}
-            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1220] text-xs font-semibold"
+            className="px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1220] text-xs font-semibold disabled:opacity-50"
           >
             {Object.values(TIME_CONTROLS).map((tc) => (
               <option key={tc.id} value={tc.id}>
@@ -475,11 +465,12 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
             ))}
           </select>
 
-          {!user.isGuest && (
+          {isVerifiedAccount && (
             <label className="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
               <input
                 type="checkbox"
                 checked={rated}
+                disabled={searching || Boolean(createdInviteCode)}
                 onChange={(e) => setRated(e.target.checked)}
                 className="rounded border-slate-600 text-emerald-500"
               />
@@ -488,6 +479,48 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
           )}
         </div>
       </div>
+
+      {/* Google Sign-In Gate for Verified Online Matchmaking */}
+      {!isVerifiedAccount && (
+        <div
+          data-testid="online-signin-gate"
+          className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+        >
+          <div className="space-y-1">
+            <div className="text-sm font-bold text-slate-900 dark:text-white">
+              {language === 'bn'
+                ? 'অনলাইন ম্যাচ খেলতে Google দিয়ে সাইন ইন করুন'
+                : 'Sign in with Google to play Online Matches'}
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              {joinCode.trim()
+                ? language === 'bn'
+                  ? `রুম কোড ${joinCode.trim()}-এ যোগ দিতে এবং লাইভ ম্যাচমেকিং ও চ্যাট ব্যবহার করতে Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন।`
+                  : `Sign in with your Google account to join room ${joinCode.trim()} and play live via Firebase Firestore.`
+                : language === 'bn'
+                ? 'লাইভ কুইক ম্যাচ, প্রাইভেট রুম কোড তৈরি এবং প্রতিপক্ষের সাথে রিয়েল-টাইম চ্যাটের জন্য Google সাইন ইন প্রয়োজন।'
+                : 'Quick matchmaking, private room invites, and live opponent chat require a signed-in Google account.'}
+            </p>
+            {authError && <p className="text-xs text-rose-400 font-semibold pt-1">{authError}</p>}
+          </div>
+          <button
+            type="button"
+            data-testid="online-google-signin-btn"
+            disabled={authBusy}
+            onClick={() => void signInWithGoogle()}
+            className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 border border-slate-200 font-bold text-xs shadow-sm disabled:opacity-60 transition-colors"
+          >
+            {authBusy ? (
+              <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+            ) : (
+              <GoogleGIcon className="w-4 h-4 shrink-0" />
+            )}
+            <span>
+              {language === 'bn' ? 'Google দিয়ে সাইন ইন করুন' : 'Sign in with Google'}
+            </span>
+          </button>
+        </div>
+      )}
 
       {errorMsg && (
         <div
@@ -529,10 +562,17 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
             <button
               type="button"
               data-testid="online-quick-match-btn"
+              disabled={!isVerifiedAccount || busyAction !== null}
               onClick={() => void handleQuickMatch()}
-              className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-colors"
+              className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm transition-colors disabled:opacity-45"
             >
-              {language === 'bn' ? 'ম্যাচ খুঁজুন' : 'Find Match'}
+              {busyAction === 'queue'
+                ? language === 'bn'
+                  ? 'খোঁজা হচ্ছে…'
+                  : 'Searching…'
+                : language === 'bn'
+                ? 'ম্যাচ খুঁজুন'
+                : 'Find Match'}
             </button>
           )}
         </div>
@@ -549,8 +589,8 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
                 key={c}
                 type="button"
                 onClick={() => setInviteColor(c)}
-                disabled={Boolean(createdInviteCode)}
-                className={`py-1 rounded-md text-xs font-semibold border transition-colors ${
+                disabled={!isVerifiedAccount || Boolean(createdInviteCode)}
+                className={`py-1 rounded-md text-xs font-semibold border transition-colors disabled:opacity-50 ${
                   inviteColor === c
                     ? 'bg-amber-500 text-slate-950 border-amber-500'
                     : 'border-slate-300 dark:border-slate-700'
@@ -620,10 +660,17 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
             <button
               type="button"
               data-testid="online-create-room-btn"
+              disabled={!isVerifiedAccount || busyAction !== null}
               onClick={() => void handleCreateInvite()}
-              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors"
+              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition-colors disabled:opacity-45"
             >
-              {language === 'bn' ? 'রুম কোড তৈরি করুন' : 'Create Room'}
+              {busyAction === 'create'
+                ? language === 'bn'
+                  ? 'তৈরি হচ্ছে…'
+                  : 'Creating…'
+                : language === 'bn'
+                ? 'রুম কোড তৈরি করুন'
+                : 'Create Room'}
             </button>
           )}
         </div>
@@ -642,7 +689,7 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
             value={joinCode}
             onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') void handleJoinRoom();
+              if (e.key === 'Enter' && isVerifiedAccount) void handleJoinRoom();
             }}
             placeholder="A1B2C3"
             className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#10192B] text-sm font-mono uppercase"
@@ -650,12 +697,20 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
           <button
             type="button"
             data-testid="online-join-room-btn"
-            disabled={!joinCode.trim()}
+            disabled={!isVerifiedAccount || !joinCode.trim() || busyAction !== null}
             onClick={() => void handleJoinRoom()}
             className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl border border-cyan-500/40 text-cyan-500 font-bold text-sm hover:bg-cyan-500/10 disabled:opacity-40 transition-colors"
           >
             <Users className="w-4 h-4" />
-            <span>{language === 'bn' ? 'রুমে প্রবেশ করুন' : 'Join Room'}</span>
+            <span>
+              {busyAction === 'join'
+                ? language === 'bn'
+                  ? 'যোগ দিচ্ছে…'
+                  : 'Joining…'
+                : language === 'bn'
+                ? 'রুমে প্রবেশ করুন'
+                : 'Join Room'}
+            </span>
           </button>
         </div>
       </div>
@@ -678,7 +733,13 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
           </span>
         </div>
 
-        {otherWaitingPlayers.length === 0 ? (
+        {!isVerifiedAccount ? (
+          <div className="text-xs text-slate-500 dark:text-slate-400 py-2">
+            {language === 'bn'
+              ? 'অপেক্ষমাণ খেলোয়াড়দের তালিকা দেখতে Google দিয়ে সাইন ইন করুন।'
+              : 'Sign in with Google to view and accept live open challenges.'}
+          </div>
+        ) : otherWaitingPlayers.length === 0 ? (
           <div className="text-xs text-slate-500 dark:text-slate-400 py-2">
             {language === 'bn'
               ? 'এখন কেউ অপেক্ষায় নেই। "ম্যাচ খুঁজুন" চাপুন অথবা প্রাইভেট রুম কোড তৈরি করে বন্ধুকে আমন্ত্রণ জানান।'
@@ -688,7 +749,6 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {otherWaitingPlayers.map((wp) => {
               const tc = TIME_CONTROLS[wp.timeControlId] ?? TIME_CONTROLS['10m'];
-              const needsAuth = wp.rated && user.isGuest;
               return (
                 <div
                   key={wp.userId}
@@ -716,7 +776,7 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
                   </div>
                   <button
                     type="button"
-                    disabled={needsAuth || acceptingId === wp.userId}
+                    disabled={acceptingId === wp.userId}
                     onClick={() => void handleAcceptChallenge(wp.userId)}
                     className="shrink-0 px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs disabled:opacity-45"
                   >
@@ -737,4 +797,3 @@ export const OnlineArenaPanel: React.FC<OnlineArenaPanelProps> = ({
     </div>
   );
 };
-

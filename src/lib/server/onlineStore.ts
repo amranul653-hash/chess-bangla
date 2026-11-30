@@ -17,7 +17,9 @@ import {
   createSystemChatMessage,
   type MatchChatMessage,
 } from '../chat/matchChat';
-import { computeLiveOnlineClocks } from '../online/onlineMatchHelpers';
+import { computeLiveOnlineClocks, type OnlineGameRoom } from '../online/onlineMatchHelpers';
+
+export type { OnlineGameRoom };
 
 export interface ServerUser {
   id: string;
@@ -46,31 +48,6 @@ export interface ServerUser {
     bullet: number;
     daily: number;
   };
-  createdAt: string;
-}
-
-export interface OnlineGameRoom {
-  id: string;
-  whiteUserId: string;
-  blackUserId: string;
-  whiteName: string;
-  blackName: string;
-  whiteRating: number;
-  blackRating: number;
-  timeControlId: TimeControlId;
-  rated: boolean;
-  status: 'active' | 'completed' | 'abandoned';
-  result: GameResult;
-  reason: GameResultReason | null;
-  fen: string;
-  moves: MoveRecord[];
-  whiteMs: number | null;
-  blackMs: number | null;
-  lastMoveAt: number;
-  drawOfferFrom: PlayerColor | null;
-  rematchFrom: PlayerColor | null;
-  nextRematchGameId?: string;
-  chatMessages: MatchChatMessage[];
   createdAt: string;
 }
 

@@ -2,14 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Chess } from 'chess.js';
 import {
+  applyOnlineAbortTransition,
+  applyOnlineDrawTransition,
+  applyOnlineMoveTransition,
+  applyOnlineResignTransition,
+  applyOnlineTimeoutTransition,
   buildOnlineInviteUrl,
   canAbortOnlineGame,
   computeLiveOnlineClocks,
+  createInitialOnlineGameRoom,
   normalizeGuestPlayerId,
   onlineRoomToGameSummary,
   resolveOnlinePlayerColor,
+  type OnlineGameRoom,
 } from '../online/onlineMatchHelpers';
-import type { OnlineGameRoom } from '../server/onlineStore';
 
 function makeMockOnlineRoom(overrides: Partial<OnlineGameRoom> = {}): OnlineGameRoom {
   return {
@@ -120,4 +126,137 @@ test('buildOnlineInviteUrl creates clean shareable deep-link and onlineRoomToGam
   assert.equal(summary.playerColor, 'w');
   assert.equal(summary.result, '1-0');
   assert.equal(summary.reason, 'checkmate');
+});
+
+test('createInitialOnlineGameRoom and applyOnlineMoveTransition validate turns, increment clocks, and detect checkmate', () => {
+  const startMs = 1_000_000;
+  let room = createInitialOnlineGameRoom({
+    id: 'g-1',
+    whiteUser: { id: 'uid_w', displayName: 'WhitePlayer', rating: 1200 },
+    blackUser: { id: 'uid_b', displayName: 'BlackPlayer', rating: 1250 },
+    timeControlId: '15_10',
+    rated: true,
+    nowMs: startMs,
+  });
+  assert.equal(room.whiteMs, 900_000);
+  assert.equal(room.blackMs, 900_000);
+  assert.equal(room.status, 'active');
+
+  // Black cannot move on White's turn
+  const wrongTurn = applyOnlineMoveTransition(room, {
+    actorId: 'uid_b',
+    from: 'e7',
+    to: 'e5',
+    nowMs: startMs + 1000,
+  });
+  assert.equal(wrongTurn.ok, false);
+
+  // Fool's mate sequence
+  const m1 = applyOnlineMoveTransition(room, {
+    actorId: 'uid_w',
+    from: 'f2',
+    to: 'f3',
+    nowMs: startMs + 2000,
+  });
+  assert.equal(m1.ok, true);
+  if (!m1.ok) return;
+  room = m1.game;
+
+  const m2 = applyOnlineMoveTransition(room, {
+    actorId: 'uid_b',
+    from: 'e7',
+    to: 'e5',
+    nowMs: startMs + 5000,
+  });
+  assert.equal(m2.ok, true);
+  if (!m2.ok) return;
+  room = m2.game;
+  // Black spent 3s and gets +10s increment (15|10) -> 900_000 - 3000 + 10_000 = 907_000
+  assert.equal(room.blackMs, 907_000);
+
+  const m3 = applyOnlineMoveTransition(room, {
+    actorId: 'uid_w',
+    from: 'g2',
+    to: 'g4',
+    nowMs: startMs + 7000,
+  });
+  assert.equal(m3.ok, true);
+  if (!m3.ok) return;
+  room = m3.game;
+
+  const m4 = applyOnlineMoveTransition(room, {
+    actorId: 'uid_b',
+    from: 'd8',
+    to: 'h4',
+    nowMs: startMs + 9000,
+  });
+  assert.equal(m4.ok, true);
+  if (!m4.ok) return;
+  assert.equal(m4.game.status, 'completed');
+  assert.equal(m4.game.result, '0-1');
+  assert.equal(m4.game.reason, 'checkmate');
+  assert.ok(m4.game.blackRating > 1250);
+  assert.ok(m4.game.whiteRating < 1200);
+});
+
+test('applyOnlineDrawTransition, applyOnlineResignTransition, applyOnlineAbortTransition, and applyOnlineTimeoutTransition handle endgames cleanly', () => {
+  const base = createInitialOnlineGameRoom({
+    id: 'g-2',
+    whiteUser: { id: 'uid_w', displayName: 'W', rating: 1200 },
+    blackUser: { id: 'uid_b', displayName: 'B', rating: 1200 },
+    timeControlId: '3m',
+    rated: false,
+    nowMs: 500_000,
+  });
+
+  // Abort allowed at ply 0
+  const aborted = applyOnlineAbortTransition(base, 'uid_w');
+  assert.equal(aborted.ok, true);
+  if (aborted.ok) {
+    assert.equal(aborted.game.status, 'abandoned');
+    assert.equal(aborted.game.reason, 'aborted');
+  }
+
+  // Draw offer -> accept
+  const offered = applyOnlineDrawTransition(base, 'uid_w', 'offer');
+  assert.equal(offered.ok, true);
+  if (!offered.ok) return;
+  assert.equal(offered.game.drawOfferFrom, 'w');
+
+  // Offering player cannot accept own offer
+  const selfAccept = applyOnlineDrawTransition(offered.game, 'uid_w', 'accept');
+  assert.equal(selfAccept.ok, false);
+
+  const accepted = applyOnlineDrawTransition(offered.game, 'uid_b', 'accept');
+  assert.equal(accepted.ok, true);
+  if (accepted.ok) {
+    assert.equal(accepted.game.status, 'completed');
+    assert.equal(accepted.game.result, '1/2-1/2');
+    assert.equal(accepted.game.reason, 'draw_agreement');
+  }
+
+  // Resignation
+  const resigned = applyOnlineResignTransition(base, 'uid_w');
+  assert.equal(resigned.ok, true);
+  if (resigned.ok) {
+    assert.equal(resigned.game.status, 'completed');
+    assert.equal(resigned.game.result, '0-1');
+    assert.equal(resigned.game.reason, 'resignation');
+  }
+
+  // Timeout after first move
+  const m1 = applyOnlineMoveTransition(base, {
+    actorId: 'uid_w',
+    from: 'e2',
+    to: 'e4',
+    nowMs: 501_000,
+  });
+  assert.equal(m1.ok, true);
+  if (!m1.ok) return;
+  const timedOut = applyOnlineTimeoutTransition(m1.game, 501_000 + 200_000);
+  assert.ok(timedOut);
+  assert.equal(timedOut.status, 'completed');
+  assert.equal(timedOut.result, '1-0');
+  assert.equal(timedOut.reason, 'timeout');
+  assert.equal(timedOut.blackMs, 0);
 });
