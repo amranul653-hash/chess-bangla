@@ -15,7 +15,10 @@ import {
   syncGoogleProfileToFirestore,
   type FirebaseUser,
 } from '../firebase/client';
-import { buildOptimisticGoogleUser } from '../auth/userProfileHelpers';
+import {
+  buildOptimisticGoogleUser,
+  classifyGoogleSignInError,
+} from '../auth/userProfileHelpers';
 
 interface AppContextValue {
   settings: AppSettings;
@@ -135,25 +138,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await exchangeFirebaseTokenWithServer(fbUser);
       return true;
     } catch (err: unknown) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: string }).code)
-          : '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        return false;
-      }
-      if (code === 'auth/popup-blocked') {
-        setAuthError(
-          settings.language === 'bn'
-            ? 'ব্রাউজার পপআপ ব্লক করেছে। অনুগ্রহ করে পপআপ অনুমতি দিয়ে আবার চেষ্টা করুন।'
-            : 'Browser blocked the sign-in popup. Please allow popups and try again.'
-        );
-      } else {
-        setAuthError(
-          settings.language === 'bn'
-            ? 'Google সাইন ইন সম্পন্ন করা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।'
-            : 'Could not complete Google Sign-In. Please try again.'
-        );
+      const classified = classifyGoogleSignInError(err, settings.language);
+      if (!classified.cancelled && classified.message) {
+        setAuthError(classified.message);
       }
       return false;
     } finally {

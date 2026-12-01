@@ -1,16 +1,10 @@
 import { LAN_PROTOCOL_VERSION, lanPlayerNameSchema } from './lan-message-schema';
-import { decodeSignalCode, type LanConnectionState, type LanSignalPayload } from './webrtc-peer';
+import type { LanConnectionState } from './webrtc-peer';
 
 export type LanSetupMode = 'host' | 'join';
 
 export const MAX_LAN_DISPLAY_NAME_LENGTH = 20;
 export { LAN_PROTOCOL_VERSION };
-
-export const DEFAULT_LAN_QR_OPTIONS = {
-  width: 320,
-  margin: 2,
-  errorCorrectionLevel: 'L' as const,
-};
 
 export function sanitizeDisplayName(raw: string): string {
   return raw.replace(/\s+/g, ' ').trim().slice(0, MAX_LAN_DISPLAY_NAME_LENGTH);
@@ -32,24 +26,16 @@ export function validateDisplayName(raw: string): {
   return { valid: true, cleaned: parsed.data, errorKey: null };
 }
 
-export function validateSignalCodeForMode(
-  rawCode: string,
-  expectedType: 'offer' | 'answer'
-):
-  | { valid: true; cleaned: string; payload: LanSignalPayload }
-  | { valid: false; errorKey: 'INVALID_CODE' | 'WRONG_SIGNAL_TYPE' } {
-  const cleaned = rawCode.trim();
-  if (!cleaned) {
-    return { valid: false, errorKey: 'INVALID_CODE' };
+export function validateFourDigitRoomCode(raw: string): {
+  valid: boolean;
+  code: string;
+  errorKey: 'INVALID_ROOM_CODE' | null;
+} {
+  const digits = raw.replace(/\D/g, '').slice(0, 4);
+  if (!/^\d{4}$/.test(digits)) {
+    return { valid: false, code: digits, errorKey: 'INVALID_ROOM_CODE' };
   }
-  const decoded = decodeSignalCode(cleaned);
-  if (!decoded) {
-    return { valid: false, errorKey: 'INVALID_CODE' };
-  }
-  if (decoded.type !== expectedType) {
-    return { valid: false, errorKey: 'WRONG_SIGNAL_TYPE' };
-  }
-  return { valid: true, cleaned, payload: decoded };
+  return { valid: true, code: digits, errorKey: null };
 }
 
 export interface LanConnectionStateMeta {
@@ -68,8 +54,8 @@ export function getLanConnectionStateMeta(state: LanConnectionState): LanConnect
         key: 'idle',
         bn: 'নিষ্ক্রিয় (প্রস্তুত)',
         en: 'Idle (Ready)',
-        detailBn: 'হোস্ট বা জয়েন নির্বাচন করে সরাসরি লোকাল সংযোগ শুরু করুন।',
-        detailEn: 'Choose Host or Join to start a direct local peer connection.',
+        detailBn: 'হোস্ট বা জয়েন নির্বাচন করে ৪ সংখ্যার কোডে লোকাল সংযোগ শুরু করুন।',
+        detailEn: 'Choose Host or Join to connect with a 4-digit room code.',
         tone: 'neutral',
       };
     case 'waiting_for_player':
@@ -77,8 +63,8 @@ export function getLanConnectionStateMeta(state: LanConnectionState): LanConnect
         key: 'waiting_for_player',
         bn: 'অতিথির জন্য অপেক্ষমাণ',
         en: 'Waiting for Player',
-        detailBn: 'অফার QR তৈরি হয়েছে—গেস্টকে স্ক্যান করতে দিন এবং তারপর উত্তর QR স্ক্যান করুন।',
-        detailEn: 'Offer QR ready—have the guest scan it, then scan their Answer QR.',
+        detailBn: '৪ সংখ্যার রুম কোড তৈরি হয়েছে—বন্ধুকে কোডটি দিয়ে যোগ দিতে বলুন।',
+        detailEn: '4-digit room code ready—share it with your friend to connect instantly.',
         tone: 'amber',
       };
     case 'connecting':
@@ -86,8 +72,8 @@ export function getLanConnectionStateMeta(state: LanConnectionState): LanConnect
         key: 'connecting',
         bn: 'সংযুক্ত হচ্ছে…',
         en: 'Connecting…',
-        detailBn: 'WebRTC ডেটা চ্যানেল ও লোকাল ICE হ্যান্ডশেক সম্পন্ন হচ্ছে।',
-        detailEn: 'Negotiating local WebRTC ICE candidates and data channel.',
+        detailBn: 'লোকাল Wi-Fi / হটস্পটে স্বয়ংক্রিয়ভাবে সংযোগ স্থাপন হচ্ছে।',
+        detailEn: 'Automatically connecting over your local Wi-Fi or hotspot.',
         tone: 'amber',
       };
     case 'connected':

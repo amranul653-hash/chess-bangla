@@ -48,6 +48,7 @@ import {
   handleLanMatchAction,
   lanHosts,
   lanMatches,
+  relayLanWebRtcSignal,
   requestJoinLanHost,
   respondToLanJoinRequest,
   subscribeLanHostList,
@@ -1380,20 +1381,56 @@ async function startServer() {
     }
     const schema = z.object({
       playerName: z.string().trim().min(1).max(20).optional(),
+      instant: z.boolean().optional(),
     });
     const parsed = schema.safeParse(req.body ?? {});
     const joinerName =
       (parsed.success ? parsed.data.playerName : undefined) || actor.name || 'Player 2';
+    const instant = parsed.success ? Boolean(parsed.data.instant) : false;
     const outcome = requestJoinLanHost({
       rawCode: req.params.code,
       joinerPlayerId: actor.id,
       joinerName,
+      instant,
     });
     if (!outcome.ok) {
       res.status(outcome.statusCode).json({ error: outcome.error });
       return;
     }
-    res.json({ ok: true, host: toDiscoverableLanHost(outcome.session, PORT) });
+    res.json({
+      ok: true,
+      instant: Boolean(outcome.instant),
+      host: toDiscoverableLanHost(outcome.session, PORT),
+      match: outcome.match ?? null,
+    });
+  });
+
+  app.post('/api/lan/hosts/:code/signal', (req, res) => {
+    const actor = resolveLanActor(req);
+    if (!actor) {
+      res.status(401).json({ error: 'LAN peer identity required' });
+      return;
+    }
+    const schema = z.object({
+      kind: z.enum(['offer', 'answer', 'ice']),
+      payload: z.unknown(),
+    });
+    const parsed = schema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Invalid signal payload' });
+      return;
+    }
+    const outcome = relayLanWebRtcSignal({
+      rawCode: req.params.code,
+      senderId: actor.id,
+      kind: parsed.data.kind,
+      payload: parsed.data.payload,
+    });
+    if (!outcome.ok) {
+      res.status(outcome.statusCode).json({ error: outcome.error });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   app.post('/api/lan/hosts/:code/respond', (req, res) => {
@@ -1846,6 +1883,8 @@ async function startServer() {
             }
           } else if (session?.pendingJoiner && session.hostPlayerId === peerId) {
             sendLanEvent({ type: 'lan_join_request', code, joiner: session.pendingJoiner });
+          } else if (session?.offerSignal && session.hostPlayerId !== peerId) {
+            sendLanEvent({ type: 'lan_webrtc_signal', code, signal: session.offerSignal });
           }
           const unsub = subscribeLanHostRoom(code, (ev) => sendLanEvent(ev));
           cleanups.push(unsub);

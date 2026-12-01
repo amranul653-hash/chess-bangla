@@ -5,9 +5,17 @@ import {
   LanWebRtcPeer,
   type LanConnectionState,
 } from '../lib/lan/webrtc-peer';
+import {
+  BluetoothChessPeer,
+  getBluetoothChessPlugin,
+  isNativeAndroidBluetoothSupported,
+  sortAndFilterBluetoothDevices,
+  type BluetoothDeviceInfo,
+} from '../lib/lan/bluetooth-peer';
 import type { LanMessage } from '../lib/lan/lan-message-schema';
 import {
   filterDiscoverableLanHosts,
+  generateFourDigitRoomCode,
   parseJoinHostTarget,
   type DiscoverableLanHost,
   type LanPendingJoiner,
@@ -37,7 +45,7 @@ import type {
 } from '../types/chess';
 
 export type LanRole = 'host' | 'guest' | null;
-export type LanTransportMode = 'local_ws' | 'webrtc_qr' | null;
+export type LanTransportMode = 'local_ws' | 'webrtc' | 'bluetooth' | null;
 export type LanJoinRequestStatus = 'idle' | 'sending' | 'waiting_approval' | 'declined' | 'error';
 
 export interface LanGameState {
@@ -60,8 +68,6 @@ export interface LanGameState {
   outgoingDrawOffer: boolean;
   incomingRematch: boolean;
   outgoingRematch: boolean;
-  offerCode: string;
-  answerCode: string;
   opponentDisconnected: boolean;
   chatMessages: MatchChatMessage[];
   // Seamless Host & Join Local Wi-Fi / Hotspot workflow fields
@@ -73,6 +79,8 @@ export interface LanGameState {
   joinRequestStatus: LanJoinRequestStatus;
   lanMatchId: string | null;
   targetOrigin: string;
+  bluetoothDevices: BluetoothDeviceInfo[];
+  bluetoothScanning: boolean;
 }
 
 function resolveTabLanPeerId(): string {
@@ -95,7 +103,9 @@ export function useLanGame(
   onGameCompleted?: (summary: GameSummary) => void,
   options?: { enabled?: boolean }
 ) {
-  const peerRef = useRef<LanWebRtcPeer | null>(null);
+  const peerRef = useRef<LanWebRtcPeer | BluetoothChessPeer | null>(null);
+  const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
+  const btScanListenersRef = useRef<Array<{ remove: () => Promise<void> }>>([]);
   const wsRef = useRef<WebSocket | null>(null);
   const startedAtRef = useRef<number>(Date.now());
   const savedResultRef = useRef<boolean>(false);
@@ -125,8 +135,6 @@ export function useLanGame(
     outgoingDrawOffer: false,
     incomingRematch: false,
     outgoingRematch: false,
-    offerCode: '',
-    answerCode: '',
     opponentDisconnected: false,
     chatMessages: [],
     discoveredHosts: [],
@@ -137,6 +145,8 @@ export function useLanGame(
     joinRequestStatus: 'idle',
     lanMatchId: null,
     targetOrigin: '',
+    bluetoothDevices: [],
+    bluetoothScanning: false,
   }));
 
   const stateRef = useRef(state);
@@ -476,9 +486,89 @@ export function useLanGame(
     }
   }, []);
 
+  const closeBroadcastChannel = useCallback(() => {
+    if (broadcastChannelRef.current) {
+      try {
+        broadcastChannelRef.current.close();
+      } catch {
+        // ignore
+      }
+      broadcastChannelRef.current = null;
+    }
+  }, []);
+
+  const wirePeerRef = useRef<
+    ((peer: LanWebRtcPeer | BluetoothChessPeer, role: 'host' | 'guest', localName: string) => void) | null
+  >(null);
+
+  const startAutomatedWebRtcHostFallback = useCallback(
+    (cleanName: string, timeControlId: TimeControlId) => {
+      if (!isWebRtcSupported() || typeof BroadcastChannel === 'undefined') {
+        setState((prev) => ({
+          ...prev,
+          role: null,
+          transportMode: null,
+          status: 'setup',
+          connectionState: 'idle',
+          errorCode: 'LOCAL_SERVER_UNAVAILABLE',
+        }));
+        return;
+      }
+
+      closeBroadcastChannel();
+      peerRef.current?.close();
+      const code = generateFourDigitRoomCode();
+      const peer = new LanWebRtcPeer();
+      wirePeerRef.current?.(peer, 'host', cleanName);
+
+      const channel = new BroadcastChannel(`cb-lan-room-${code}`);
+      broadcastChannelRef.current = channel;
+
+      setState((prev) => ({
+        ...prev,
+        transportMode: 'webrtc',
+        role: 'host',
+        localName: cleanName,
+        localColor: 'w',
+        timeControlId,
+        status: 'pairing',
+        connectionState: 'waiting_for_player',
+        errorCode: null,
+        hostingCode: code,
+        hostingUrls: [],
+        pendingJoinRequest: null,
+      }));
+
+      channel.onmessage = async (ev) => {
+        const msg = ev.data as { type?: string; guestName?: string; payload?: unknown };
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'join_hello') {
+          try {
+            const offer = await peer.createOfferPayload(cleanName);
+            channel.postMessage({ type: 'webrtc_offer', payload: offer });
+          } catch {
+            setState((p) => ({ ...p, errorCode: 'CONNECTION_FAILED' }));
+          }
+        } else if (msg.type === 'webrtc_answer' && msg.payload) {
+          try {
+            const { guestName } = await peer.completeHandshakePayload(msg.payload as any);
+            setState((p) => ({ ...p, remoteName: guestName, errorCode: null }));
+          } catch {
+            setState((p) => ({ ...p, errorCode: 'CONNECTION_FAILED' }));
+          }
+        }
+      };
+    },
+    [closeBroadcastChannel]
+  );
+
   const createLocalHostGame = useCallback(
     async (params: { playerName: string; timeControlId: TimeControlId }) => {
       const cleanName = params.playerName.trim().slice(0, 20) || 'Player 1';
+      closeBroadcastChannel();
+      peerRef.current?.close();
+      peerRef.current = null;
+
       setState((prev) => ({
         ...prev,
         transportMode: 'local_ws',
@@ -504,8 +594,15 @@ export function useLanGame(
             timeControlId: params.timeControlId,
           }),
         });
-        const data = await res.json().catch(() => ({}));
+        const contentType = res.headers.get('content-type') || '';
+        const data = contentType.includes('application/json')
+          ? await res.json().catch(() => ({}))
+          : {};
         if (!res.ok || !data.host) {
+          if (res.status === 404 || !contentType.includes('application/json')) {
+            startAutomatedWebRtcHostFallback(cleanName, params.timeControlId);
+            return;
+          }
           setState((prev) => ({
             ...prev,
             role: null,
@@ -528,17 +625,91 @@ export function useLanGame(
           wsRef.current.send(JSON.stringify({ type: 'subscribe_lan_host', code: hostInfo.code }));
         }
       } catch {
+        startAutomatedWebRtcHostFallback(cleanName, params.timeControlId);
+      }
+    },
+    [buildLanHeaders, closeBroadcastChannel, startAutomatedWebRtcHostFallback]
+  );
+
+  const joinAutomatedWebRtcFallback = useCallback(
+    (hostCode: string, cleanName: string) => {
+      if (!isWebRtcSupported() || typeof BroadcastChannel === 'undefined') {
         setState((prev) => ({
           ...prev,
           role: null,
           transportMode: null,
           status: 'setup',
-          connectionState: 'idle',
-          errorCode: 'CONNECTION_FAILED',
+          joinRequestStatus: 'error',
+          errorCode: 'LOCAL_SERVER_UNAVAILABLE',
         }));
+        return;
       }
+
+      closeBroadcastChannel();
+      peerRef.current?.close();
+      const peer = new LanWebRtcPeer();
+      wirePeerRef.current?.(peer, 'guest', cleanName);
+
+      const channel = new BroadcastChannel(`cb-lan-room-${hostCode}`);
+      broadcastChannelRef.current = channel;
+
+      setState((prev) => ({
+        ...prev,
+        transportMode: 'webrtc',
+        role: 'guest',
+        localName: cleanName,
+        localColor: 'b',
+        hostingCode: hostCode,
+        status: 'pairing',
+        connectionState: 'connecting',
+        joinRequestStatus: 'sending',
+        errorCode: null,
+      }));
+
+      const timeoutId = window.setTimeout(() => {
+        if (stateRef.current.status === 'pairing' && stateRef.current.transportMode === 'webrtc') {
+          closeBroadcastChannel();
+          peer.close();
+          setState((p) => ({
+            ...p,
+            role: null,
+            transportMode: null,
+            status: 'setup',
+            connectionState: 'idle',
+            joinRequestStatus: 'error',
+            errorCode: 'HOST_NOT_FOUND',
+          }));
+        }
+      }, 6000);
+
+      channel.onmessage = async (ev) => {
+        const msg = ev.data as { type?: string; payload?: unknown };
+        if (!msg || typeof msg !== 'object') return;
+        if (msg.type === 'webrtc_offer' && msg.payload) {
+          window.clearTimeout(timeoutId);
+          try {
+            const { answerPayload, hostName } = await peer.acceptOfferPayload(
+              msg.payload as any,
+              cleanName
+            );
+            setState((p) => ({ ...p, remoteName: hostName }));
+            channel.postMessage({ type: 'webrtc_answer', payload: answerPayload });
+          } catch {
+            setState((p) => ({
+              ...p,
+              role: null,
+              transportMode: null,
+              status: 'setup',
+              joinRequestStatus: 'error',
+              errorCode: 'CONNECTION_FAILED',
+            }));
+          }
+        }
+      };
+
+      channel.postMessage({ type: 'join_hello', guestName: cleanName, peerId: lanPeerIdRef.current });
     },
-    [buildLanHeaders]
+    [closeBroadcastChannel]
   );
 
   const sendJoinHostRequest = useCallback(
@@ -615,7 +786,7 @@ export function useLanGame(
           return;
         }
 
-        // Subscribe to host room updates before sending request so approval arrives instantaneously
+        // Subscribe to host room updates before sending request
         if (wsRef.current?.readyState === WebSocket.OPEN && !targetOrigin) {
           wsRef.current.send(JSON.stringify({ type: 'subscribe_lan_host', code: hostCode }));
         }
@@ -625,11 +796,19 @@ export function useLanGame(
           {
             method: 'POST',
             headers: buildLanHeaders(cleanName, true),
-            body: JSON.stringify({ playerName: cleanName }),
+            body: JSON.stringify({ playerName: cleanName, instant: true }),
           }
         );
-        const data = await res.json().catch(() => ({}));
+        const contentType = res.headers.get('content-type') || '';
+        const data = contentType.includes('application/json')
+          ? await res.json().catch(() => ({}))
+          : {};
+
         if (!res.ok) {
+          if ((res.status === 404 || !contentType.includes('application/json')) && !targetOrigin && parsed.kind === 'code') {
+            joinAutomatedWebRtcFallback(hostCode, cleanName);
+            return;
+          }
           setState((prev) => ({
             ...prev,
             role: null,
@@ -638,6 +817,11 @@ export function useLanGame(
             joinRequestStatus: 'error',
             errorCode: data.error || 'JOIN_REQUEST_FAILED',
           }));
+          return;
+        }
+
+        if (data.instant && data.match) {
+          applyServerLanMatch(data.match as LanMatchRoom, true);
           return;
         }
 
@@ -660,6 +844,10 @@ export function useLanGame(
           wsRef.current.send(JSON.stringify({ type: 'subscribe_lan_host', code: hostCode }));
         }
       } catch {
+        if (!targetOrigin && hostCode && parsed.kind === 'code') {
+          joinAutomatedWebRtcFallback(hostCode, cleanName);
+          return;
+        }
         setState((prev) => ({
           ...prev,
           role: null,
@@ -670,7 +858,7 @@ export function useLanGame(
         }));
       }
     },
-    [buildLanHeaders]
+    [applyServerLanMatch, buildLanHeaders, joinAutomatedWebRtcFallback]
   );
 
   const respondToJoinRequest = useCallback(
@@ -957,7 +1145,7 @@ export function useLanGame(
   );
 
   const wirePeer = useCallback(
-    (peer: LanWebRtcPeer, role: 'host' | 'guest', localName: string) => {
+    (peer: LanWebRtcPeer | BluetoothChessPeer, role: 'host' | 'guest', localName: string) => {
       peerRef.current = peer;
       peer.onMessage = handleIncomingMessage;
       peer.onConnectionChange = (connState) => {
@@ -981,10 +1169,16 @@ export function useLanGame(
     },
     [handleIncomingMessage, setPaused]
   );
+  wirePeerRef.current = wirePeer;
 
-  // Heartbeat & host periodic clock sync (WebRTC QR mode only)
+  // Heartbeat & host periodic clock sync (automated WebRTC & Bluetooth modes)
   useEffect(() => {
-    if (state.status !== 'playing' || state.transportMode !== 'webrtc_qr') return;
+    if (
+      state.status !== 'playing' ||
+      (state.transportMode !== 'webrtc' && state.transportMode !== 'bluetooth')
+    ) {
+      return;
+    }
     const id = window.setInterval(() => {
       peerRef.current?.send({
         type: 'heartbeat',
@@ -1006,78 +1200,159 @@ export function useLanGame(
     return () => window.clearInterval(id);
   }, [state.status, state.transportMode, clock.whiteMs, clock.blackMs, clock.activeColor, clock.paused]);
 
-  const startHosting = async (params: {
+  const cleanupBtScanListeners = useCallback(async () => {
+    const cur = btScanListenersRef.current;
+    btScanListenersRef.current = [];
+    await Promise.all(cur.map((h) => h.remove().catch(() => undefined)));
+  }, []);
+
+  const startBluetoothHost = async (params: {
     playerName: string;
     colorPref: 'w' | 'b' | 'random';
     timeControlId: TimeControlId;
   }) => {
-    if (!isWebRtcSupported()) {
-      setState((p) => ({ ...p, errorCode: 'WEBRTC_UNSUPPORTED' }));
+    if (!isNativeAndroidBluetoothSupported()) {
+      setState((p) => ({ ...p, errorCode: 'BLUETOOTH_UNSUPPORTED' }));
       return;
     }
     const cleanName = params.playerName.trim().slice(0, 20) || 'Player 1';
     const hostColor: PlayerColor =
       params.colorPref === 'random' ? (Math.random() < 0.5 ? 'w' : 'b') : params.colorPref;
 
-    const peer = new LanWebRtcPeer();
-    wirePeer(peer, 'host', cleanName);
+    peerRef.current?.close();
+    const btPeer = new BluetoothChessPeer();
+    wirePeer(btPeer, 'host', cleanName);
 
     setState((p) => ({
       ...p,
-      transportMode: 'webrtc_qr',
+      transportMode: 'bluetooth',
       role: 'host',
       localName: cleanName,
       localColor: hostColor,
       timeControlId: params.timeControlId,
       status: 'pairing',
+      connectionState: 'waiting_for_player',
       errorCode: null,
-      offerCode: '',
-      answerCode: '',
     }));
 
     try {
-      const offer = await peer.createHostOffer(cleanName);
-      setState((p) => ({ ...p, offerCode: offer }));
-    } catch {
-      setState((p) => ({ ...p, errorCode: 'CONNECTION_FAILED' }));
+      await btPeer.attachListeners();
+      await getBluetoothChessPlugin().startHost({
+        playerName: cleanName,
+        makeDiscoverable: true,
+      });
+    } catch (err) {
+      btPeer.close();
+      peerRef.current = null;
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      const code = msg.includes('PERMISSION')
+        ? 'BLUETOOTH_PERMISSION_DENIED'
+        : msg.includes('DISABLED')
+        ? 'BLUETOOTH_DISABLED'
+        : msg.includes('UNSUPPORTED')
+        ? 'BLUETOOTH_UNSUPPORTED'
+        : 'BLUETOOTH_HOST_FAILED';
+      setState((p) => ({
+        ...p,
+        transportMode: null,
+        role: null,
+        status: 'setup',
+        connectionState: 'idle',
+        errorCode: code,
+      }));
     }
   };
 
-  const joinWithOffer = async (offerCode: string, playerName: string) => {
-    if (!isWebRtcSupported()) {
-      setState((p) => ({ ...p, errorCode: 'WEBRTC_UNSUPPORTED' }));
+  const scanBluetoothDevices = useCallback(async () => {
+    if (!isNativeAndroidBluetoothSupported()) {
+      setState((p) => ({ ...p, errorCode: 'BLUETOOTH_UNSUPPORTED' }));
+      return;
+    }
+    await cleanupBtScanListeners();
+    setState((p) => ({ ...p, bluetoothScanning: true, errorCode: null }));
+    const plugin = getBluetoothChessPlugin();
+
+    try {
+      const foundHandle = await plugin.addListener('btDeviceFound', (device) => {
+        setState((p) => ({
+          ...p,
+          bluetoothDevices: sortAndFilterBluetoothDevices([...p.bluetoothDevices, device]),
+        }));
+      });
+      const finishHandle = await plugin.addListener('btScanFinished', () => {
+        setState((p) => ({ ...p, bluetoothScanning: false }));
+      });
+      btScanListenersRef.current = [foundHandle, finishHandle];
+
+      const res = await plugin.scanDevices();
+      setState((p) => ({
+        ...p,
+        bluetoothDevices: sortAndFilterBluetoothDevices(res.bonded ?? []),
+        bluetoothScanning: Boolean(res.discovering),
+      }));
+    } catch (err) {
+      await cleanupBtScanListeners();
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      const code = msg.includes('PERMISSION')
+        ? 'BLUETOOTH_PERMISSION_DENIED'
+        : msg.includes('DISABLED')
+        ? 'BLUETOOTH_DISABLED'
+        : 'BLUETOOTH_UNSUPPORTED';
+      setState((p) => ({ ...p, bluetoothScanning: false, errorCode: code }));
+    }
+  }, [cleanupBtScanListeners]);
+
+  const connectBluetoothDevice = async (address: string, playerName: string) => {
+    if (!isNativeAndroidBluetoothSupported()) {
+      setState((p) => ({ ...p, errorCode: 'BLUETOOTH_UNSUPPORTED' }));
       return;
     }
     const cleanName = playerName.trim().slice(0, 20) || 'Friend';
-    const peer = new LanWebRtcPeer();
-    wirePeer(peer, 'guest', cleanName);
+    await cleanupBtScanListeners();
+    await getBluetoothChessPlugin().stopScan().catch(() => undefined);
+
+    peerRef.current?.close();
+    const btPeer = new BluetoothChessPeer();
+    wirePeer(btPeer, 'guest', cleanName);
 
     setState((p) => ({
       ...p,
-      transportMode: 'webrtc_qr',
+      transportMode: 'bluetooth',
       role: 'guest',
       localName: cleanName,
       status: 'pairing',
+      connectionState: 'connecting',
+      bluetoothScanning: false,
       errorCode: null,
     }));
 
     try {
-      const { answerCode, hostName } = await peer.acceptOfferAndCreateAnswer(offerCode, cleanName);
-      setState((p) => ({ ...p, answerCode, remoteName: hostName }));
+      await btPeer.attachListeners();
+      const res = await getBluetoothChessPlugin().connectToDevice({ address });
+      btPeer.markConnected();
+      btPeer.send({ type: 'handshake', playerName: cleanName, role: 'guest' });
+      setState((p) => ({
+        ...p,
+        remoteName: res.deviceName || p.remoteName,
+        connectionState: 'connected',
+      }));
     } catch (err) {
-      const code = err instanceof Error ? err.message : 'INVALID_CODE';
-      setState((p) => ({ ...p, errorCode: code }));
-    }
-  };
-
-  const completeHostPairing = async (answerCode: string) => {
-    if (!peerRef.current) return;
-    try {
-      const { guestName } = await peerRef.current.completeHostHandshake(answerCode);
-      setState((p) => ({ ...p, remoteName: guestName, errorCode: null }));
-    } catch (err) {
-      const code = err instanceof Error ? err.message : 'INVALID_CODE';
-      setState((p) => ({ ...p, errorCode: code }));
+      btPeer.close();
+      peerRef.current = null;
+      const msg = err instanceof Error ? err.message : String(err ?? '');
+      const code = msg.includes('PERMISSION')
+        ? 'BLUETOOTH_PERMISSION_DENIED'
+        : msg.includes('DISABLED')
+        ? 'BLUETOOTH_DISABLED'
+        : 'BLUETOOTH_CONNECT_FAILED';
+      setState((p) => ({
+        ...p,
+        transportMode: null,
+        role: null,
+        status: 'setup',
+        connectionState: 'idle',
+        errorCode: code,
+      }));
     }
   };
 
@@ -1341,11 +1616,16 @@ export function useLanGame(
 
   const leaveLanRoom = useCallback(() => {
     const cur = stateRef.current;
-    if (cur.role === 'host' && cur.hostingCode && cur.status === 'pairing') {
+    if (cur.role === 'host' && cur.hostingCode && cur.status === 'pairing' && cur.transportMode === 'local_ws') {
       void fetch(`/api/lan/hosts/${encodeURIComponent(cur.hostingCode)}`, {
         method: 'DELETE',
         headers: buildLanHeaders(cur.localName),
       }).catch(() => undefined);
+    }
+    closeBroadcastChannel();
+    void cleanupBtScanListeners();
+    if (isNativeAndroidBluetoothSupported()) {
+      void getBluetoothChessPlugin().stopScan().catch(() => undefined);
     }
     peerRef.current?.close();
     peerRef.current = null;
@@ -1356,24 +1636,25 @@ export function useLanGame(
       role: null,
       connectionState: 'idle',
       status: 'setup',
-      offerCode: '',
-      answerCode: '',
       hostingCode: null,
       hostingUrls: [],
       pendingJoinRequest: null,
       joinRequestStatus: 'idle',
       lanMatchId: null,
       targetOrigin: '',
+      bluetoothScanning: false,
       errorCode: null,
       opponentDisconnected: false,
     }));
-  }, [buildLanHeaders, setPaused]);
+  }, [buildLanHeaders, cleanupBtScanListeners, closeBroadcastChannel, setPaused]);
 
   useEffect(() => {
     return () => {
+      closeBroadcastChannel();
+      void cleanupBtScanListeners();
       peerRef.current?.close();
     };
-  }, []);
+  }, [cleanupBtScanListeners, closeBroadcastChannel]);
 
   return {
     state,
@@ -1382,9 +1663,9 @@ export function useLanGame(
     createLocalHostGame,
     sendJoinHostRequest,
     respondToJoinRequest,
-    startHosting,
-    joinWithOffer,
-    completeHostPairing,
+    startBluetoothHost,
+    scanBluetoothDevices,
+    connectBluetoothDevice,
     makeLanMove,
     sendLanChat,
     sendLanReaction,

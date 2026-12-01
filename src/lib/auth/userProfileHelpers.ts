@@ -90,3 +90,93 @@ export function buildOptimisticGoogleUser(fbUser: FirebaseUserLike): CurrentUser
     },
   };
 }
+
+export interface GoogleSignInErrorClassification {
+  cancelled: boolean;
+  message: string | null;
+}
+
+/**
+ * Classifies Firebase web popup and Capacitor native Android Google Sign-In errors
+ * into user-friendly Bengali/English feedback.
+ */
+export function classifyGoogleSignInError(
+  err: unknown,
+  language: 'bn' | 'en'
+): GoogleSignInErrorClassification {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+  const rawMessage =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+      ? String((err as { message?: unknown }).message ?? '')
+      : String(err ?? '');
+
+  const combined = `${code} ${rawMessage}`.toLowerCase();
+
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request' ||
+    code === '16' ||
+    code === '12501' ||
+    code === 'CANCELED' ||
+    combined.includes('getcredentialcancellationexception') ||
+    combined.includes('sign in was canceled') ||
+    combined.includes('sign in was cancelled') ||
+    combined.includes('user canceled') ||
+    combined.includes('user cancelled')
+  ) {
+    return { cancelled: true, message: null };
+  }
+
+  if (code === 'auth/popup-blocked') {
+    return {
+      cancelled: false,
+      message:
+        language === 'bn'
+          ? 'ব্রাউজার পপআপ ব্লক করেছে। অনুগ্রহ করে পপআপ অনুমতি দিয়ে আবার চেষ্টা করুন।'
+          : 'Browser blocked the sign-in popup. Please allow popups and try again.',
+    };
+  }
+
+  if (code === 'auth/unauthorized-domain') {
+    return {
+      cancelled: false,
+      message:
+        language === 'bn'
+          ? 'এই ডোমেইনটি Firebase Authorized Domains-এ যুক্ত নেই।'
+          : 'This domain is not authorized in Firebase Authentication settings.',
+    };
+  }
+
+  if (
+    combined.includes('will_be_overridden') ||
+    combined.includes('default_web_client_id') ||
+    combined.includes('not enabled') ||
+    combined.includes('developererror') ||
+    combined.includes('10:') ||
+    code === '10' ||
+    combined.includes('no credentials available') ||
+    combined.includes('missing_id_token')
+  ) {
+    return {
+      cancelled: false,
+      message:
+        language === 'bn'
+          ? 'অ্যাপের নেটিভ Google Sign-In সেটআপ (google-services.json ও SHA-1) সম্পন্ন নেই বা ফোনে Google অ্যাকাউন্ট পাওয়া যায়নি।'
+          : 'Native Android Google Sign-In setup (google-services.json & SHA-1) is incomplete or no Google account was found.',
+    };
+  }
+
+  const detail = code || rawMessage.trim().slice(0, 80);
+  return {
+    cancelled: false,
+    message:
+      language === 'bn'
+        ? `Google সাইন ইন সম্পন্ন করা যায়নি${detail ? ` (${detail})` : ''}। অনুগ্রহ করে আবার চেষ্টা করুন।`
+        : `Could not complete Google Sign-In${detail ? ` (${detail})` : ''}. Please try again.`,
+  };
+}

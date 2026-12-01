@@ -6,8 +6,9 @@ import {
   getLanConnectionStateMeta,
   sanitizeDisplayName,
   validateDisplayName,
-  validateSignalCodeForMode,
+  validateFourDigitRoomCode,
 } from '../lan/lan-setup-helpers';
+import { generateFourDigitRoomCode, isValidFourDigitRoomCode } from '../lan/localHostHelpers';
 import { getEntitlementSnapshot } from '../chess/entitlements';
 import { INITIAL_DEMO_PROGRESS } from '../repositories/localRepositories';
 
@@ -55,7 +56,29 @@ test('LAN message schema accepts valid move and rejects malformed/oversized payl
   assert.equal(parseLanMessage(huge).ok, false);
 });
 
-test('WebRTC QR signal code round-trips cleanly and rejects corrupted strings', () => {
+test('4-digit room code generator and validator produce strictly 4-digit codes and WebRTC payload round-trips', () => {
+  for (let i = 0; i < 20; i += 1) {
+    const code = generateFourDigitRoomCode();
+    assert.equal(isValidFourDigitRoomCode(code), true);
+    assert.match(code, /^[1-9]\d{3}$/);
+  }
+
+  assert.deepEqual(validateFourDigitRoomCode('4892'), {
+    valid: true,
+    code: '4892',
+    errorKey: null,
+  });
+  assert.deepEqual(validateFourDigitRoomCode(' 48-92 '), {
+    valid: true,
+    code: '4892',
+    errorKey: null,
+  });
+  assert.deepEqual(validateFourDigitRoomCode('12'), {
+    valid: false,
+    code: '12',
+    errorKey: 'INVALID_ROOM_CODE',
+  });
+
   const encoded = encodeSignalCode({
     v: 1,
     type: 'offer',
@@ -67,26 +90,10 @@ test('WebRTC QR signal code round-trips cleanly and rejects corrupted strings', 
   assert.ok(decoded);
   assert.equal(decoded?.name, 'Rana');
   assert.equal(decoded?.type, 'offer');
-
   assert.equal(decodeSignalCode('not-valid-base64!!!'), null);
-
-  const validOfferCheck = validateSignalCodeForMode(`  ${encoded}  `, 'offer');
-  assert.equal(validOfferCheck.valid, true);
-
-  const wrongTypeCheck = validateSignalCodeForMode(encoded, 'answer');
-  assert.equal(wrongTypeCheck.valid, false);
-  if (!wrongTypeCheck.valid) {
-    assert.equal(wrongTypeCheck.errorKey, 'WRONG_SIGNAL_TYPE');
-  }
-
-  const badCodeCheck = validateSignalCodeForMode('garbage', 'offer');
-  assert.equal(badCodeCheck.valid, false);
-  if (!badCodeCheck.valid) {
-    assert.equal(badCodeCheck.errorKey, 'INVALID_CODE');
-  }
 });
 
-test('LAN setup display name validation and WebRTC connection state metadata work reliably', () => {
+test('LAN setup display name validation and connection state metadata work without QR references', () => {
   assert.equal(sanitizeDisplayName('   Amranul   Hoque   Rana Extra  '), 'Amranul Hoque Rana E');
   const emptyCheck = validateDisplayName('   ');
   assert.equal(emptyCheck.valid, false);
@@ -108,6 +115,8 @@ test('LAN setup display name validation and WebRTC connection state metadata wor
   assert.equal(waitingMeta.tone, 'amber');
   assert.equal(waitingMeta.key, 'waiting_for_player');
   assert.ok(waitingMeta.bn.length > 0 && waitingMeta.en.length > 0);
+  assert.equal(waitingMeta.en.toLowerCase().includes('qr'), false);
+  assert.equal(waitingMeta.detailEn.toLowerCase().includes('qr'), false);
 });
 
 test('EntitlementService enforces Free 3/day puzzle limit and Pro unlimited', () => {

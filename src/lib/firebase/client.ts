@@ -1,7 +1,10 @@
+import { Capacitor } from '@capacitor/core';
+import { FirebaseAuthentication } from '@capacitor-firebase/authentication';
 import {
   getAuth,
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   type User,
@@ -92,11 +95,27 @@ if (typeof window !== 'undefined') {
 }
 
 export async function signInWithGooglePopup(): Promise<User> {
+  if (Capacitor.isNativePlatform()) {
+    const nativeResult = await FirebaseAuthentication.signInWithGoogle({
+      skipNativeAuth: true,
+    });
+    const idToken = nativeResult.credential?.idToken;
+    if (!idToken) {
+      throw new Error('missing_id_token');
+    }
+    const credential = GoogleAuthProvider.credential(idToken);
+    const userCredential = await signInWithCredential(auth, credential);
+    return userCredential.user;
+  }
+
   const result = await signInWithPopup(auth, googleProvider);
   return result.user;
 }
 
 export async function signOutFromFirebase(): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    await FirebaseAuthentication.signOut().catch(() => {});
+  }
   await signOut(auth);
 }
 

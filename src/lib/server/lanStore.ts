@@ -18,12 +18,20 @@ import {
   type MatchChatMessage,
 } from '../chat/matchChat';
 import {
+  generateFourDigitRoomCode,
   normalizeLanHostCode,
   resolveHostJoinColors,
   type DiscoverableLanHost,
   type LanHostStatus,
   type LanPendingJoiner,
 } from '../lan/localHostHelpers';
+
+export interface LanWebRtcSignalMessage {
+  kind: 'offer' | 'answer' | 'ice';
+  senderId: string;
+  payload: unknown;
+  ts: number;
+}
 
 export interface LanHostSession {
   code: string;
@@ -33,6 +41,8 @@ export interface LanHostSession {
   status: LanHostStatus;
   pendingJoiner: LanPendingJoiner | null;
   matchId: string | null;
+  offerSignal?: LanWebRtcSignalMessage | null;
+  answerSignal?: LanWebRtcSignalMessage | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -67,7 +77,8 @@ export type LanSocketEvent =
   | { type: 'lan_join_declined'; code: string; joinerPlayerId: string }
   | { type: 'lan_host_cancelled'; code: string }
   | { type: 'lan_match_started'; code: string; match: LanMatchRoom }
-  | { type: 'lan_match_state'; match: LanMatchRoom };
+  | { type: 'lan_match_state'; match: LanMatchRoom }
+  | { type: 'lan_webrtc_signal'; code: string; signal: LanWebRtcSignalMessage };
 
 export const lanHosts = new Map<string, LanHostSession>();
 export const lanMatches = new Map<string, LanMatchRoom>();
@@ -220,12 +231,15 @@ export function broadcastLanMatchState(match: LanMatchRoom): void {
 }
 
 function generateUniqueHostCode(): string {
-  for (let i = 0; i < 20; i += 1) {
-    const num = Math.floor(1000 + Math.random() * 9000);
+  for (let i = 0; i < 40; i += 1) {
+    const candidate = generateFourDigitRoomCode();
+    if (!lanHosts.has(candidate)) return candidate;
+  }
+  for (let num = 1000; num <= 9999; num += 1) {
     const candidate = String(num);
     if (!lanHosts.has(candidate)) return candidate;
   }
-  return crypto.randomBytes(2).toString('hex').toUpperCase();
+  return generateFourDigitRoomCode();
 }
 
 export function createLanHostSession(params: {
@@ -251,6 +265,8 @@ export function createLanHostSession(params: {
     status: 'hosting',
     pendingJoiner: null,
     matchId: null,
+    offerSignal: null,
+    answerSignal: null,
     createdAt: now,
     updatedAt: now,
   };
@@ -259,82 +275,10 @@ export function createLanHostSession(params: {
   return session;
 }
 
-export function requestJoinLanHost(params: {
-  rawCode: string;
-  joinerPlayerId: string;
-  joinerName: string;
-}):
-  | { ok: true; session: LanHostSession }
-  | { ok: false; statusCode: number; error: string } {
-  const code = normalizeLanHostCode(params.rawCode);
-  const session = code ? lanHosts.get(code) : undefined;
-  if (!session) {
-    return { ok: false, statusCode: 404, error: 'Host match not found' };
-  }
-  if (session.hostPlayerId === params.joinerPlayerId) {
-    return { ok: false, statusCode: 400, error: 'Cannot join your own hosted match from the same session' };
-  }
-  if (session.status === 'playing' || session.status === 'ended') {
-    return { ok: false, statusCode: 409, error: 'This hosted match is already in progress' };
-  }
-  if (
-    session.status === 'pending_approval' &&
-    session.pendingJoiner &&
-    session.pendingJoiner.playerId !== params.joinerPlayerId
-  ) {
-    return { ok: false, statusCode: 409, error: 'Host is already reviewing another join request' };
-  }
-
-  const joiner: LanPendingJoiner = {
-    playerId: params.joinerPlayerId,
-    playerName: params.joinerName.trim().slice(0, 20) || 'Player 2',
-    requestedAt: Date.now(),
-  };
-
-  session.status = 'pending_approval';
-  session.pendingJoiner = joiner;
-  session.updatedAt = Date.now();
-
-  broadcastLanHostsUpdated();
-  broadcastToLanHostRoom(code, { type: 'lan_join_request', code, joiner });
-  return { ok: true, session };
-}
-
-export function respondToLanJoinRequest(params: {
-  rawCode: string;
-  hostPlayerId: string;
-  accepted: boolean;
-}):
-  | { ok: true; accepted: true; session: LanHostSession; match: LanMatchRoom }
-  | { ok: true; accepted: false; session: LanHostSession }
-  | { ok: false; statusCode: number; error: string } {
-  const code = normalizeLanHostCode(params.rawCode);
-  const session = code ? lanHosts.get(code) : undefined;
-  if (!session) {
-    return { ok: false, statusCode: 404, error: 'Host match not found' };
-  }
-  if (session.hostPlayerId !== params.hostPlayerId) {
-    return { ok: false, statusCode: 403, error: 'Only the host can respond to join requests' };
-  }
-  if (!session.pendingJoiner) {
-    return { ok: false, statusCode: 400, error: 'No pending join request to respond to' };
-  }
-
-  const joiner = session.pendingJoiner;
-
-  if (!params.accepted) {
-    session.status = 'hosting';
-    session.pendingJoiner = null;
-    session.updatedAt = Date.now();
-    broadcastToLanHostRoom(code, {
-      type: 'lan_join_declined',
-      code,
-      joinerPlayerId: joiner.playerId,
-    });
-    broadcastLanHostsUpdated();
-    return { ok: true, accepted: false, session };
-  }
-
+function createAndActivateLanMatch(
+  session: LanHostSession,
+  joiner: LanPendingJoiner
+): LanMatchRoom {
   // Host is White ('w') and Joining Player is Black ('b')
   resolveHostJoinColors();
   const tc = TIME_CONTROLS[session.timeControlId] ?? TIME_CONTROLS['10m'];
@@ -373,8 +317,127 @@ export function respondToLanJoinRequest(params: {
   session.pendingJoiner = null;
   session.updatedAt = now;
 
-  broadcastToLanHostRoom(code, { type: 'lan_match_started', code, match });
+  broadcastToLanHostRoom(session.code, {
+    type: 'lan_match_started',
+    code: session.code,
+    match,
+  });
   broadcastLanHostsUpdated();
+  return match;
+}
+
+export function requestJoinLanHost(params: {
+  rawCode: string;
+  joinerPlayerId: string;
+  joinerName: string;
+  instant?: boolean;
+}):
+  | { ok: true; session: LanHostSession; instant?: boolean; match?: LanMatchRoom }
+  | { ok: false; statusCode: number; error: string } {
+  const code = normalizeLanHostCode(params.rawCode);
+  const session = code ? lanHosts.get(code) : undefined;
+  if (!session) {
+    return { ok: false, statusCode: 404, error: 'Host match not found' };
+  }
+  if (session.hostPlayerId === params.joinerPlayerId) {
+    return { ok: false, statusCode: 400, error: 'Cannot join your own hosted match from the same session' };
+  }
+  if (session.status === 'playing' || session.status === 'ended') {
+    return { ok: false, statusCode: 409, error: 'This hosted match is already in progress' };
+  }
+  if (
+    session.status === 'pending_approval' &&
+    session.pendingJoiner &&
+    session.pendingJoiner.playerId !== params.joinerPlayerId
+  ) {
+    return { ok: false, statusCode: 409, error: 'Host is already reviewing another join request' };
+  }
+
+  const joiner: LanPendingJoiner = {
+    playerId: params.joinerPlayerId,
+    playerName: params.joinerName.trim().slice(0, 20) || 'Player 2',
+    requestedAt: Date.now(),
+  };
+
+  if (params.instant) {
+    const match = createAndActivateLanMatch(session, joiner);
+    return { ok: true, session, instant: true, match };
+  }
+
+  session.status = 'pending_approval';
+  session.pendingJoiner = joiner;
+  session.updatedAt = Date.now();
+
+  broadcastLanHostsUpdated();
+  broadcastToLanHostRoom(code, { type: 'lan_join_request', code, joiner });
+  return { ok: true, session };
+}
+
+export function relayLanWebRtcSignal(params: {
+  rawCode: string;
+  senderId: string;
+  kind: 'offer' | 'answer' | 'ice';
+  payload: unknown;
+}):
+  | { ok: true; session: LanHostSession; signal: LanWebRtcSignalMessage }
+  | { ok: false; statusCode: number; error: string } {
+  const code = normalizeLanHostCode(params.rawCode);
+  const session = code ? lanHosts.get(code) : undefined;
+  if (!session) {
+    return { ok: false, statusCode: 404, error: 'Host match not found' };
+  }
+  const signal: LanWebRtcSignalMessage = {
+    kind: params.kind,
+    senderId: params.senderId,
+    payload: params.payload,
+    ts: Date.now(),
+  };
+  if (params.kind === 'offer') {
+    session.offerSignal = signal;
+  } else if (params.kind === 'answer') {
+    session.answerSignal = signal;
+  }
+  session.updatedAt = signal.ts;
+  broadcastToLanHostRoom(code, { type: 'lan_webrtc_signal', code, signal });
+  return { ok: true, session, signal };
+}
+
+export function respondToLanJoinRequest(params: {
+  rawCode: string;
+  hostPlayerId: string;
+  accepted: boolean;
+}):
+  | { ok: true; accepted: true; session: LanHostSession; match: LanMatchRoom }
+  | { ok: true; accepted: false; session: LanHostSession }
+  | { ok: false; statusCode: number; error: string } {
+  const code = normalizeLanHostCode(params.rawCode);
+  const session = code ? lanHosts.get(code) : undefined;
+  if (!session) {
+    return { ok: false, statusCode: 404, error: 'Host match not found' };
+  }
+  if (session.hostPlayerId !== params.hostPlayerId) {
+    return { ok: false, statusCode: 403, error: 'Only the host can respond to join requests' };
+  }
+  if (!session.pendingJoiner) {
+    return { ok: false, statusCode: 400, error: 'No pending join request to respond to' };
+  }
+
+  const joiner = session.pendingJoiner;
+
+  if (!params.accepted) {
+    session.status = 'hosting';
+    session.pendingJoiner = null;
+    session.updatedAt = Date.now();
+    broadcastToLanHostRoom(code, {
+      type: 'lan_join_declined',
+      code,
+      joinerPlayerId: joiner.playerId,
+    });
+    broadcastLanHostsUpdated();
+    return { ok: true, accepted: false, session };
+  }
+
+  const match = createAndActivateLanMatch(session, joiner);
   return { ok: true, accepted: true, session, match };
 }
 

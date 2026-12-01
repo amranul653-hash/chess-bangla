@@ -1742,9 +1742,9 @@ export const PlayPage: React.FC = () => {
             onSendJoinRequest={(target, name) => void lanHook.sendJoinHostRequest(target, name)}
             onRespondJoinRequest={(accepted) => void lanHook.respondToJoinRequest(accepted)}
             onRefreshHosts={() => void lanHook.refreshDiscoveredHosts()}
-            onStartHost={(p) => void lanHook.startHosting(p)}
-            onJoinOffer={(code, name) => void lanHook.joinWithOffer(code, name)}
-            onCompleteHost={(code) => void lanHook.completeHostPairing(code)}
+            onStartBluetoothHost={(p) => void lanHook.startBluetoothHost(p)}
+            onScanBluetooth={() => void lanHook.scanBluetoothDevices()}
+            onConnectBluetooth={(addr, name) => void lanHook.connectBluetoothDevice(addr, name)}
             onLeave={lanHook.leaveLanRoom}
           />
         )}
@@ -2975,9 +2975,9 @@ export const PlayPage: React.FC = () => {
         onSendJoinRequest={(target, name) => void lanHook.sendJoinHostRequest(target, name)}
         onRespondJoinRequest={(accepted) => void lanHook.respondToJoinRequest(accepted)}
         onRefreshHosts={() => void lanHook.refreshDiscoveredHosts()}
-        onStartHost={(p) => void lanHook.startHosting(p)}
-        onJoinOffer={(code, name) => void lanHook.joinWithOffer(code, name)}
-        onCompleteHost={(code) => void lanHook.completeHostPairing(code)}
+        onStartBluetoothHost={(p) => void lanHook.startBluetoothHost(p)}
+        onScanBluetooth={() => void lanHook.scanBluetoothDevices()}
+        onConnectBluetooth={(addr, name) => void lanHook.connectBluetoothDevice(addr, name)}
         onLeave={lanHook.leaveLanRoom}
       />
 

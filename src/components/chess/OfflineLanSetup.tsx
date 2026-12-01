@@ -1,21 +1,12 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import QRCode from 'qrcode';
-import jsQR from 'jsqr';
 import {
-  Camera,
-  CameraOff,
+  Bluetooth,
   Check,
-  ChevronDown,
-  ChevronUp,
   Copy,
-  Download,
-  ImageUp,
   Loader2,
   Maximize2,
-  QrCode,
   Radio,
   RefreshCw,
-  ScanLine,
   Smartphone,
   User,
   UserPlus,
@@ -25,14 +16,11 @@ import {
 import type { TimeControlId } from '../../types/chess';
 import { useApp } from '../../lib/i18n/useTranslation';
 import type { LanGameState } from '../../hooks/useLanGame';
-import { isWebRtcSupported } from '../../lib/lan/webrtc-peer';
+import { isNativeAndroidBluetoothSupported } from '../../lib/lan/bluetooth-peer';
 import { TIME_CONTROLS } from '../../lib/chess/clock';
 import {
-  DEFAULT_LAN_QR_OPTIONS,
-  getLanConnectionStateMeta,
   MAX_LAN_DISPLAY_NAME_LENGTH,
   validateDisplayName,
-  validateSignalCodeForMode,
   type LanSetupMode,
 } from '../../lib/lan/lan-setup-helpers';
 import { formatHostJoinConfirmationText } from '../../lib/lan/localHostHelpers';
@@ -53,13 +41,13 @@ export interface OfflineLanSetupProps {
   onSendJoinRequest: (targetOrCode: string, playerName: string) => void;
   onRespondJoinRequest: (accepted: boolean) => void;
   onRefreshHosts: () => void;
-  onStartHost: (params: {
+  onStartBluetoothHost?: (params: {
     playerName: string;
     colorPref: 'w' | 'b' | 'random';
     timeControlId: TimeControlId;
   }) => void;
-  onJoinOffer: (offerCode: string, playerName: string) => void;
-  onCompleteHost: (answerCode: string) => void;
+  onScanBluetooth?: () => void;
+  onConnectBluetooth?: (address: string, playerName: string) => void;
   onLeave: () => void;
 }
 
@@ -72,21 +60,9 @@ const LAN_ERRORS: Record<string, { bn: string; en: string }> = {
     bn: 'নামে শুধু অক্ষর, সংখ্যা, স্পেস, ডট (.), আন্ডারস্কোর (_) বা হাইফেন (-) ব্যবহার করুন।',
     en: 'Display name may only contain letters, numbers, spaces, dots (.), underscores (_), or hyphens (-).',
   },
-  CAMERA_DENIED: {
-    bn: 'ক্যামেরার অনুমতি বা ডিভাইস পাওয়া যায়নি। নিচে কোড পেস্ট করে সংযোগ করুন।',
-    en: 'Camera permission or hardware unavailable. Paste the connection code below.',
-  },
-  QR_SCAN_FAILED: {
-    bn: 'QR কোড পড়া যায়নি। আলো ঠিক রেখে আবার চেষ্টা করুন অথবা কোড পেস্ট করুন।',
-    en: 'Could not read QR code. Adjust lighting or paste the connection code.',
-  },
-  INVALID_CODE: {
-    bn: 'অকার্যকর সংযোগ কোড। সঠিক হোস্ট বা গেস্ট কোড দিন।',
-    en: 'Invalid connection code. Please verify and try again.',
-  },
-  WRONG_SIGNAL_TYPE: {
-    bn: 'ভুল ধরনের কোড দেওয়া হয়েছে। অনুগ্রহ করে সঠিক অফার বা উত্তর কোড দিন।',
-    en: 'Wrong connection code type. Make sure you scanned or pasted the matching Offer or Answer code.',
+  INVALID_ROOM_CODE: {
+    bn: 'অনুগ্রহ করে ৪ সংখ্যার সঠিক রুম কোড লিখুন (যেমন: 4892)।',
+    en: 'Please enter a valid 4-digit room code (e.g. 4892).',
   },
   WEBRTC_UNSUPPORTED: {
     bn: 'এই ব্রাউজারে সরাসরি WebRTC সংযোগ সমর্থিত নয়।',
@@ -97,8 +73,16 @@ const LAN_ERRORS: Record<string, { bn: string; en: string }> = {
     en: 'Connection failed. Ensure both devices share the same Wi-Fi or hotspot.',
   },
   INVALID_HOST_TARGET: {
-    bn: 'সঠিক হোস্ট কোড বা লোকাল IP লিখুন (যেমন: 4821 অথবা 192.168.43.1)।',
-    en: 'Enter a valid Host Code or local IP address (e.g. 4821 or 192.168.43.1).',
+    bn: 'সঠিক ৪ সংখ্যার রুম কোড লিখুন (যেমন: 4892)।',
+    en: 'Enter a valid 4-digit room code (e.g. 4892) or local IP address.',
+  },
+  HOST_NOT_FOUND: {
+    bn: 'এই ৪ সংখ্যার রুম কোডে কোনো সক্রিয় হোস্ট পাওয়া যায়নি। কোডটি যাচাই করুন।',
+    en: 'No active room found for that 4-digit code. Please double-check the code.',
+  },
+  'Host match not found': {
+    bn: 'এই ৪ সংখ্যার রুম কোডে কোনো সক্রিয় হোস্ট পাওয়া যায়নি। কোডটি যাচাই করুন।',
+    en: 'No active room found for that 4-digit code. Please double-check the code.',
   },
   HOST_UNREACHABLE: {
     bn: 'এই লোকাল IP-তে কোনো হোস্ট পাওয়া যায়নি। উভয়ে একই Wi-Fi/হটস্পটে আছেন কিনা দেখুন।',
@@ -109,16 +93,44 @@ const LAN_ERRORS: Record<string, { bn: string; en: string }> = {
     en: 'No active hosted match found at that address yet.',
   },
   MULTIPLE_HOSTS_SELECT_ONE: {
-    bn: 'একাধিক সক্রিয় হোস্ট পাওয়া গেছে। তালিকা থেকে একটি বেছে নিন।',
-    en: 'Multiple active hosts found. Pick one from the Nearby Hosts list.',
+    bn: 'একাধিক সক্রিয় রুম পাওয়া গেছে। তালিকা থেকে একটি বেছে নিন।',
+    en: 'Multiple active rooms found. Pick one from the Nearby Rooms list.',
   },
   JOIN_DECLINED: {
     bn: 'হোস্ট আপনার যোগ দেওয়ার অনুরোধ প্রত্যাখ্যান করেছে।',
     en: 'Host declined your join request.',
   },
   HOST_CANCELLED: {
-    bn: 'হোস্ট ম্যাচটি বাতিল করেছে।',
-    en: 'The host cancelled the match.',
+    bn: 'হোস্ট রুমটি বন্ধ করেছে।',
+    en: 'The host closed the room.',
+  },
+  LOCAL_SERVER_UNAVAILABLE: {
+    bn: 'লোকাল নেটওয়ার্ক সার্ভার পাওয়া যায়নি। একই ডিভাইসের ট্যাবে বা Android APK-তে Bluetooth ব্যবহার করুন।',
+    en: 'Local network server is unavailable here. Use same-browser tabs or Bluetooth in the Android APK.',
+  },
+  BLUETOOTH_UNSUPPORTED: {
+    bn: 'Bluetooth ১ বনাম ১ শুধুমাত্র Android APK-তে কাজ করে (ব্রাউজারে নয়)।',
+    en: 'Direct Bluetooth 1v1 works in the Android APK only.',
+  },
+  BLUETOOTH_DISABLED: {
+    bn: 'অনুগ্রহ করে ফোনের Bluetooth চালু করে আবার চেষ্টা করুন।',
+    en: 'Please turn on Bluetooth on your phone and try again.',
+  },
+  BLUETOOTH_PERMISSION_DENIED: {
+    bn: 'Bluetooth ও Nearby Devices অনুমতি না দিলে পাশের ফোন খোঁজা যাবে না।',
+    en: 'Bluetooth / Nearby Devices permission is required to find nearby phones.',
+  },
+  BLUETOOTH_HOST_FAILED: {
+    bn: 'Bluetooth হোস্ট শুরু করা যায়নি। Bluetooth অন আছে কি না দেখুন।',
+    en: 'Could not start Bluetooth host. Make sure Bluetooth is enabled.',
+  },
+  BLUETOOTH_CONNECT_FAILED: {
+    bn: 'বন্ধুর ফোনে সংযোগ করা যায়নি। নিশ্চিত করুন বন্ধু আগে "Bluetooth হোস্ট চালু করুন" চেপেছে।',
+    en: 'Could not connect to friend. Make sure they started Bluetooth Host first.',
+  },
+  BLUETOOTH_SEND_FAILED: {
+    bn: 'Bluetooth সংযোগ বিচ্ছিন্ন হয়েছে।',
+    en: 'Bluetooth connection lost.',
   },
 };
 
@@ -134,23 +146,21 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
   onSendJoinRequest,
   onRespondJoinRequest,
   onRefreshHosts,
-  onStartHost,
-  onJoinOffer,
-  onCompleteHost,
+  onStartBluetoothHost,
+  onScanBluetooth,
+  onConnectBluetooth,
   onLeave,
 }) => {
   const { language, t } = useApp();
+  const btSupported = isNativeAndroidBluetoothSupported();
   const baseId = useId();
   const displayNameId = `${baseId}-display-name`;
   const timeControlInputId = `${baseId}-time-control`;
   const joinTargetInputId = `${baseId}-join-target`;
-  const copyCodeId = `${baseId}-copy-code`;
-  const pasteCodeId = `${baseId}-paste-code`;
   const hostTabId = `${baseId}-tab-host`;
   const joinTabId = `${baseId}-tab-join`;
   const modePanelId = `${baseId}-mode-panel`;
   const errorAlertId = `${baseId}-error-alert`;
-  const qrFileInputId = `${baseId}-qr-file`;
 
   const initialName =
     defaultDisplayName &&
@@ -166,25 +176,11 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
   const [joinTargetInput, setJoinTargetInput] = useState(initialHostCode ?? '');
   const [colorPref, setColorPref] = useState<'w' | 'b' | 'random'>('w');
   const [timeControlId, setTimeControlId] = useState<TimeControlId>(initialTimeControlId);
-  const [qrFallbackOpen, setQrFallbackOpen] = useState<boolean>(
-    () => lan.transportMode === 'webrtc_qr'
-  );
-  const [pasteInput, setPasteInput] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [qrDataUrl, setQrDataUrl] = useState<string>('');
-  const [cameraOpen, setCameraOpen] = useState(false);
-  const [cameraTarget, setCameraTarget] = useState<'join_offer' | 'host_answer' | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
 
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const rafRef = useRef<number | null>(null);
   const hostTabRef = useRef<HTMLButtonElement | null>(null);
   const joinTabRef = useRef<HTMLButtonElement | null>(null);
-  const playerNameRef = useRef(playerName);
-  playerNameRef.current = playerName;
 
   useEffect(() => {
     setTimeControlId(initialTimeControlId);
@@ -197,69 +193,12 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
     }
   }, [initialHostCode, lan.role]);
 
-  useEffect(() => {
-    if (lan.transportMode === 'webrtc_qr') {
-      setQrFallbackOpen(true);
-    }
-  }, [lan.transportMode]);
-
   const activeMode: LanSetupMode =
     lan.role === 'host' ? 'host' : lan.role === 'guest' ? 'join' : selectedMode;
 
-  const codeToDisplay =
-    lan.transportMode === 'webrtc_qr'
-      ? lan.role === 'host'
-        ? lan.offerCode
-        : lan.role === 'guest'
-        ? lan.answerCode
-        : ''
-      : '';
-
-  const connMeta = getLanConnectionStateMeta(lan.connectionState);
-
-  useEffect(() => {
-    if (!codeToDisplay) {
-      setQrDataUrl('');
-      return;
-    }
-    let cancelled = false;
-    QRCode.toDataURL(codeToDisplay, DEFAULT_LAN_QR_OPTIONS)
-      .then((url) => {
-        if (!cancelled) setQrDataUrl(url);
-      })
-      .catch(() => {
-        if (!cancelled) setQrDataUrl('');
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [codeToDisplay]);
-
-  const stopCamera = () => {
-    if (rafRef.current !== null) {
-      window.cancelAnimationFrame(rafRef.current);
-      rafRef.current = null;
-    }
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((tr) => tr.stop());
-      streamRef.current = null;
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    setCameraOpen(false);
-    setCameraTarget(null);
-  };
-
-  useEffect(() => {
-    return () => stopCamera();
-  }, []);
-
   const handleModeSwitch = (mode: LanSetupMode) => {
     if (lan.role) return;
-    stopCamera();
     setLocalError(null);
-    setPasteInput('');
     setSelectedMode(mode);
     if (mode === 'join') {
       onRefreshHosts();
@@ -279,7 +218,6 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
   const handleCreateLocalHostClick = () => {
     const cleaned = requireValidName();
     if (!cleaned) return;
-    stopCamera();
     onCreateLocalHost({ playerName: cleaned, timeControlId });
   };
 
@@ -294,156 +232,13 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
     e.preventDefault();
     const cleaned = requireValidName();
     if (!cleaned) return;
-    setLocalError(null);
-    onSendJoinRequest(joinTargetInput, cleaned);
-  };
-
-  const handleDetectedQrCode = (rawCode: string, target: 'join_offer' | 'host_answer') => {
-    const expectedType = target === 'host_answer' ? 'answer' : 'offer';
-    const check = validateSignalCodeForMode(rawCode, expectedType);
-    if (!check.valid) {
-      setLocalError(check.errorKey);
+    const raw = joinTargetInput.trim();
+    if (!raw) {
+      setLocalError('INVALID_ROOM_CODE');
       return;
     }
     setLocalError(null);
-    if (target === 'host_answer') {
-      onCompleteHost(check.cleaned);
-    } else {
-      const cleanedName = validateDisplayName(playerNameRef.current).cleaned || 'Friend';
-      onJoinOffer(check.cleaned, cleanedName);
-    }
-  };
-
-  const handleDetectedRef = useRef(handleDetectedQrCode);
-  handleDetectedRef.current = handleDetectedQrCode;
-
-  useEffect(() => {
-    if (!cameraOpen || !cameraTarget || !streamRef.current) return;
-    const video = videoRef.current;
-    const stream = streamRef.current;
-    if (!video) return;
-
-    let cancelled = false;
-    let lastScanAt = 0;
-
-    video.srcObject = stream;
-    void video.play().catch(() => {
-      if (!cancelled) {
-        setLocalError('CAMERA_DENIED');
-        stopCamera();
-      }
-    });
-
-    const tick = (now: number) => {
-      if (cancelled) return;
-      if (now - lastScanAt >= 200) {
-        lastScanAt = now;
-        const canvas = canvasRef.current;
-        if (canvas && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
-          canvas.width = video.videoWidth;
-          canvas.height = video.videoHeight;
-          const ctx = canvas.getContext('2d', { willReadFrequently: true });
-          if (ctx) {
-            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const qr = jsQR(img.data, img.width, img.height);
-            if (qr?.data) {
-              const target = cameraTarget;
-              stopCamera();
-              handleDetectedRef.current(qr.data, target);
-              return;
-            }
-          }
-        }
-      }
-      rafRef.current = window.requestAnimationFrame(tick);
-    };
-
-    rafRef.current = window.requestAnimationFrame(tick);
-    return () => {
-      cancelled = true;
-      if (rafRef.current !== null) {
-        window.cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-    };
-  }, [cameraOpen, cameraTarget]);
-
-  const startQrScanner = async (target: 'join_offer' | 'host_answer') => {
-    if (target === 'join_offer') {
-      const cleaned = requireValidName();
-      if (!cleaned) return;
-    }
-
-    setLocalError(null);
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setLocalError('CAMERA_DENIED');
-      return;
-    }
-    try {
-      stopCamera();
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'environment' },
-      });
-      streamRef.current = stream;
-      setCameraTarget(target);
-      setCameraOpen(true);
-    } catch {
-      setLocalError('CAMERA_DENIED');
-      stopCamera();
-    }
-  };
-
-  const handleQrImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-
-    const target: 'join_offer' | 'host_answer' =
-      lan.role === 'host' ? 'host_answer' : 'join_offer';
-
-    if (target === 'join_offer') {
-      const cleaned = requireValidName();
-      if (!cleaned) return;
-    }
-
-    setLocalError(null);
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = canvasRef.current ?? document.createElement('canvas');
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) {
-          setLocalError('QR_SCAN_FAILED');
-          return;
-        }
-        ctx.drawImage(img, 0, 0);
-        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const qr = jsQR(imageData.data, imageData.width, imageData.height);
-        if (!qr?.data) {
-          setLocalError('QR_SCAN_FAILED');
-          return;
-        }
-        handleDetectedQrCode(qr.data, target);
-      };
-      img.onerror = () => setLocalError('QR_SCAN_FAILED');
-      img.src = typeof reader.result === 'string' ? reader.result : '';
-    };
-    reader.onerror = () => setLocalError('QR_SCAN_FAILED');
-    reader.readAsDataURL(file);
-  };
-
-  const handleDownloadQr = () => {
-    if (!qrDataUrl) return;
-    const link = document.createElement('a');
-    link.href = qrDataUrl;
-    link.download = `chess-bangla-lan-${lan.role === 'host' ? 'offer' : 'answer'}.png`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    onSendJoinRequest(raw, cleaned);
   };
 
   const handleCopy = async (text: string, key: string) => {
@@ -456,31 +251,22 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
     }
   };
 
-  const handleStartQrHostClick = () => {
+  const handleStartBluetoothHostClick = () => {
     const cleaned = requireValidName();
-    if (!cleaned) return;
-    stopCamera();
-    onStartHost({ playerName: cleaned, colorPref, timeControlId });
+    if (!cleaned || !onStartBluetoothHost) return;
+    onStartBluetoothHost({ playerName: cleaned, colorPref, timeControlId });
   };
 
-  const handleSubmitPastedCode = () => {
-    const expectedType = lan.role === 'host' ? 'answer' : 'offer';
-    if (expectedType === 'offer') {
-      const cleaned = requireValidName();
-      if (!cleaned) return;
-    }
-    const check = validateSignalCodeForMode(pasteInput, expectedType);
-    if (!check.valid) {
-      setLocalError(check.errorKey);
-      return;
-    }
-    setLocalError(null);
-    if (lan.role === 'host') {
-      onCompleteHost(check.cleaned);
-    } else {
-      const cleanedName = validateDisplayName(playerName).cleaned || 'Friend';
-      onJoinOffer(check.cleaned, cleanedName);
-    }
+  const handleScanBluetoothClick = () => {
+    const cleaned = requireValidName();
+    if (!cleaned || !onScanBluetooth) return;
+    onScanBluetooth();
+  };
+
+  const handleConnectBluetoothClick = (address: string) => {
+    const cleaned = requireValidName();
+    if (!cleaned || !onConnectBluetooth) return;
+    onConnectBluetooth(address, cleaned);
   };
 
   const activeErrorKey = localError || lan.errorCode;
@@ -491,12 +277,14 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
         : LAN_ERRORS[activeErrorKey].en
       : activeErrorKey;
 
-  const isLocalWsHosting =
-    lan.transportMode === 'local_ws' && lan.role === 'host' && lan.status === 'pairing';
-  const isLocalWsWaitingApproval =
-    lan.transportMode === 'local_ws' &&
+  const isRoomHosting =
+    (lan.transportMode === 'local_ws' || lan.transportMode === 'webrtc') &&
+    lan.role === 'host' &&
+    lan.status === 'pairing';
+  const isGuestConnecting =
+    (lan.transportMode === 'local_ws' || lan.transportMode === 'webrtc') &&
     lan.role === 'guest' &&
-    lan.joinRequestStatus === 'waiting_approval';
+    lan.status === 'pairing';
 
   const primaryHostUrl =
     lan.hostingUrls[0] ||
@@ -520,22 +308,28 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-emerald-500">
               <Wifi className="w-4 h-4" />
-              <span>{language === 'bn' ? 'লোকাল Wi-Fi / হটস্পট মাল্টিপ্লেয়ার' : 'Local Wi-Fi / Hotspot Multiplayer'}</span>
+              <span>
+                {language === 'bn'
+                  ? 'লোকাল Wi-Fi / হটস্পট মাল্টিপ্লেয়ার'
+                  : 'Local Wi-Fi / Hotspot Multiplayer'}
+              </span>
             </div>
             <h2 className="text-lg sm:text-xl font-extrabold mt-1">
-              {language === 'bn' ? 'হোস্ট তৈরি ও যোগ দিন (Host & Join)' : 'Host & Join Local Match'}
+              {language === 'bn'
+                ? '৪ সংখ্যার রুম কোডে ১ বনাম ১ খেলুন'
+                : '1v1 via 4-Digit Room Code'}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
               {language === 'bn'
-                ? 'একই হটস্পট বা Wi-Fi নেটওয়ার্কে এক ট্যাপেই বন্ধুর সাথে ৩ডি দাবার বোর্ডে খেলুন।'
-                : 'Connect two devices on the same hotspot or Wi-Fi network and launch straight onto the 3D board.'}
+                ? 'একই হটস্পট বা Wi-Fi নেটওয়ার্কে শুধু ৪ সংখ্যার রুম কোড দিয়েই সাথে সাথে ৩ডি বোর্ডে যুক্ত হন।'
+                : 'Connect two devices on the same Wi-Fi or hotspot using a 4-digit room code—no camera or QR needed.'}
             </p>
           </div>
         ) : (
           <p className="text-xs text-slate-500 dark:text-slate-400">
             {language === 'bn'
-              ? 'একই হটস্পট বা Wi-Fi নেটওয়ার্কে হোস্ট তৈরি করে বন্ধুকে যোগ দিন।'
-              : 'Create a host match on your hotspot/Wi-Fi and accept incoming friends in one tap.'}
+              ? 'একজন রুম তৈরি করুন, আরেকজন ৪ সংখ্যার কোড লিখে সাথে সাথে যোগ দিন।'
+              : 'Create a room to get a 4-digit code, or enter your friend’s 4-digit code to connect instantly.'}
           </p>
         )}
 
@@ -556,11 +350,7 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
             <button
               type="button"
               data-testid="lan-leave-setup-btn"
-              onClick={() => {
-                stopCamera();
-                setPasteInput('');
-                onLeave();
-              }}
+              onClick={onLeave}
               className="px-3.5 py-2 min-h-[40px] rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800"
             >
               {language === 'bn' ? 'বাতিল করুন' : 'Cancel'}
@@ -611,7 +401,7 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
                     : 'Host (White)'
                   : language === 'bn'
                   ? 'অতিথি (কালো)'
-                  : 'Joiner (Black)'}
+                  : 'Guest (Black)'}
               </span>
             </div>
           ) : (
@@ -677,7 +467,7 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
               }`}
             >
               <Radio className="w-4 h-4 shrink-0" />
-              <span>{language === 'bn' ? 'হোস্ট তৈরি করুন' : 'Create Host Game'}</span>
+              <span>{language === 'bn' ? 'রুম তৈরি করুন' : 'Create Room'}</span>
             </button>
             <button
               ref={joinTabRef}
@@ -697,7 +487,7 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
               }`}
             >
               <Users className="w-4 h-4 shrink-0" />
-              <span>{language === 'bn' ? 'হোস্টে যোগ দিন' : 'Join Host'}</span>
+              <span>{language === 'bn' ? 'কোড দিয়ে যোগ দিন' : 'Join with Code'}</span>
             </button>
           </div>
         </div>
@@ -713,19 +503,98 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
         {/* HOST FLOW */}
         {activeMode === 'host' && (
           <>
-            {!lan.role && (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+            {btSupported && !lan.role && onStartBluetoothHost && (
+              <div
+                data-testid="lan-bluetooth-host-card"
+                className="p-4 rounded-xl border-2 border-sky-500/45 bg-sky-500/10 space-y-3"
+              >
+                <div className="flex items-start gap-2.5">
+                  <Bluetooth className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
                   <div>
-                    <h3 className="text-base font-extrabold">
-                      {language === 'bn' ? 'হটস্পট / Wi-Fi হোস্ট ম্যাচ তৈরি করুন' : 'Host a Local Hotspot / Wi-Fi Match'}
+                    <h3 className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+                      {language === 'bn' ? 'Bluetooth ১ বনাম ১' : 'Bluetooth 1v1'}
                     </h3>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                       {language === 'bn'
-                        ? 'হোস্ট সাদা গুটি এবং যোগদানকারী বন্ধু কালো গুটি নিয়ে খেলবেন।'
-                        : 'You play White as Host, and your joining friend plays Black.'}
+                        ? 'শুধু ফোনের Bluetooth অন করে রুম চালু করুন—বন্ধু লিস্ট থেকে আপনার নামে ট্যাপ করলেই খেলা শুরু হবে।'
+                        : 'Turn on Bluetooth and open room—your friend taps your phone name to start playing.'}
                     </p>
                   </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['w', 'b', 'random'] as const).map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setColorPref(c)}
+                      className={`py-2 rounded-lg text-xs font-semibold border ${
+                        colorPref === c
+                          ? 'bg-sky-500 text-slate-950 border-sky-500'
+                          : 'border-slate-300 dark:border-slate-700 bg-white/70 dark:bg-[#10192B]'
+                      }`}
+                    >
+                      {c === 'w'
+                        ? t.play.white
+                        : c === 'b'
+                        ? t.play.black
+                        : language === 'bn'
+                        ? 'দৈব'
+                        : 'Random'}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="lan-bluetooth-host-btn"
+                  onClick={handleStartBluetoothHostClick}
+                  className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-sm flex items-center justify-center gap-2 shadow-md transition-colors"
+                >
+                  <Bluetooth className="w-4 h-4 shrink-0" />
+                  <span>
+                    {language === 'bn' ? 'Bluetooth হোস্ট চালু করুন' : 'Start Bluetooth Host'}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {lan.transportMode === 'bluetooth' && lan.role === 'host' && lan.status === 'pairing' && (
+              <div
+                data-testid="lan-bluetooth-hosting-status"
+                className="p-4 rounded-xl border border-sky-500/45 bg-sky-500/10 flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-sky-500/20 flex items-center justify-center text-sky-400 shrink-0">
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  </div>
+                  <div>
+                    <div className="text-base font-extrabold text-sky-600 dark:text-sky-300">
+                      {language === 'bn' ? 'Bluetooth রুম চালু আছে…' : 'Bluetooth Room Active…'}
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                      {language === 'bn'
+                        ? 'বন্ধুকে "কোড দিয়ে যোগ দিন → পাশের ফোন খুঁজুন" চেপে আপনার ফোনের নামে ট্যাপ করতে বলুন।'
+                        : 'Ask your friend to tap Join with Code → Find Nearby Phones and select your device.'}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {!lan.role && (
+              <div className="space-y-4">
+                <div>
+                  <h3 className="text-base font-extrabold">
+                    {language === 'bn'
+                      ? 'হটস্পট / Wi-Fi রুম তৈরি করুন'
+                      : 'Create a Local Hotspot / Wi-Fi Room'}
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {language === 'bn'
+                      ? 'রুম তৈরি করলে ৪ সংখ্যার একটি কোড পাবেন। হোস্ট সাদা এবং যোগদানকারী কালো গুটিতে খেলবেন।'
+                      : 'Generate a random 4-digit room code. You play White as Host and your friend plays Black.'}
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
@@ -758,57 +627,67 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
                     className="w-full min-h-[50px] px-5 py-3 rounded-xl bg-[#81B64C] hover:bg-[#8EC457] active:translate-y-[1px] border-b-[3px] border-[#4E7827] text-white font-extrabold text-sm sm:text-base transition-all shadow-md flex items-center justify-center gap-2"
                   >
                     <Wifi className="w-5 h-5 shrink-0" />
-                    <span>
-                      {language === 'bn' ? 'হোস্ট গেম তৈরি করুন' : 'Create Host Game'}
-                    </span>
+                    <span>{language === 'bn' ? 'রুম তৈরি করুন' : 'Create Room'}</span>
                   </button>
                 </div>
               </div>
             )}
 
-            {isLocalWsHosting && (
+            {isRoomHosting && (
               <div data-testid="lan-hosting-status" className="space-y-4">
-                <div className="p-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0">
+                <div className="p-5 rounded-2xl border-2 border-emerald-500/45 bg-emerald-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="w-11 h-11 rounded-xl bg-emerald-500/20 flex items-center justify-center text-emerald-400 shrink-0 mt-0.5">
                       <Loader2 className="w-5 h-5 animate-spin" />
                     </div>
                     <div>
                       <div className="text-base font-extrabold text-emerald-600 dark:text-emerald-300">
-                        {language === 'bn' ? 'হোস্ট ম্যাচ চলছে...' : 'Hosting Match...'}
-                      </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                         {language === 'bn'
-                          ? 'একই Wi-Fi বা হটস্পটে বন্ধুর যোগ দেওয়ার অনুরোধের অপেক্ষায়।'
-                          : 'Waiting for incoming local connections on your Wi-Fi or hotspot.'}
+                          ? 'বন্ধুর জন্য অপেক্ষা করা হচ্ছে…'
+                          : 'Waiting for Friend to Join…'}
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                        {language === 'bn'
+                          ? 'বন্ধুকে তাঁর ফোনে এই ৪ সংখ্যার কোডটি লিখে "Join" চাপতে বলুন—সাথে সাথেই খেলা শুরু হবে!'
+                          : 'Share this 4-digit room code with your friend. Once they type it and click Join, the match starts immediately.'}
                       </p>
                     </div>
                   </div>
 
                   {lan.hostingCode && (
-                    <div className="flex items-center gap-2">
-                      <div className="px-3.5 py-2 rounded-xl bg-white dark:bg-[#10192B] border border-emerald-500/40 text-center">
-                        <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                          {language === 'bn' ? 'হোস্ট কোড' : 'Host Code'}
+                    <div className="flex items-center gap-2.5 self-start sm:self-center">
+                      <div className="px-5 py-3 rounded-2xl bg-white dark:bg-[#10192B] border-2 border-emerald-500/50 text-center shadow-sm">
+                        <div className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">
+                          {language === 'bn' ? 'রুম কোড' : 'Room Code'}
                         </div>
                         <div
                           data-testid="lan-host-code-value"
-                          className="text-lg font-mono font-extrabold tracking-widest text-slate-900 dark:text-white tabular-nums"
+                          className="text-3xl sm:text-4xl font-mono font-black tracking-[0.22em] text-slate-900 dark:text-white tabular-nums mt-0.5"
                         >
                           {lan.hostingCode}
                         </div>
                       </div>
                       <button
                         type="button"
+                        data-testid="lan-copy-code-btn"
+                        aria-label={language === 'bn' ? 'রুম কোড কপি করুন' : 'Copy room code'}
                         onClick={() => void handleCopy(lan.hostingCode!, 'host-code')}
-                        className="min-h-[44px] px-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#10192B] text-xs font-bold inline-flex items-center gap-1.5 hover:border-emerald-500"
+                        className="min-h-[48px] px-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#10192B] text-xs font-bold inline-flex items-center gap-1.5 hover:border-emerald-500"
                       >
                         {copiedKey === 'host-code' ? (
                           <Check className="w-4 h-4 text-emerald-500" />
                         ) : (
                           <Copy className="w-4 h-4" />
                         )}
-                        <span>{copiedKey === 'host-code' ? (language === 'bn' ? 'কপি' : 'Copied') : (language === 'bn' ? 'কপি' : 'Copy')}</span>
+                        <span>
+                          {copiedKey === 'host-code'
+                            ? language === 'bn'
+                              ? 'কপিড'
+                              : 'Copied'
+                            : language === 'bn'
+                            ? 'কপি'
+                            : 'Copy'}
+                        </span>
                       </button>
                     </div>
                   )}
@@ -818,7 +697,9 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
                   <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B] flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                        {language === 'bn' ? 'লোকাল Wi-Fi / হটস্পট ঠিকানা' : 'Local Wi-Fi / Hotspot Address'}
+                        {language === 'bn'
+                          ? 'লোকাল Wi-Fi / হটস্পট ঠিকানা'
+                          : 'Local Wi-Fi / Hotspot Address'}
                       </div>
                       <div className="text-xs font-mono text-emerald-500 truncate mt-0.5">
                         {lan.localIps.length > 0
@@ -850,7 +731,35 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
         {/* JOIN FLOW */}
         {activeMode === 'join' && (
           <>
-            {isLocalWsWaitingApproval ? (
+            {lan.transportMode === 'bluetooth' && lan.role === 'guest' && lan.status === 'pairing' ? (
+              <div
+                data-testid="lan-bluetooth-connecting"
+                className="p-5 rounded-xl border border-sky-500/40 bg-sky-500/10 flex flex-wrap items-center justify-between gap-4"
+              >
+                <div className="flex items-center gap-3">
+                  <Loader2 className="w-6 h-6 text-sky-400 animate-spin shrink-0" />
+                  <div>
+                    <div className="text-base font-extrabold text-sky-600 dark:text-sky-300">
+                      {language === 'bn'
+                        ? 'Bluetooth সংযোগ স্থাপন হচ্ছে…'
+                        : 'Connecting over Bluetooth…'}
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                      {language === 'bn'
+                        ? 'সংযোগ সফল হলেই ৩ডি দাবার বোর্ড স্বয়ংক্রিয়ভাবে চালু হবে।'
+                        : 'The 3D chessboard opens automatically as soon as Bluetooth connects.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onLeave}
+                  className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold"
+                >
+                  {language === 'bn' ? 'বাতিল করুন' : 'Cancel'}
+                </button>
+              </div>
+            ) : isGuestConnecting ? (
               <div
                 data-testid="lan-waiting-approval"
                 className="p-5 rounded-xl border border-amber-500/40 bg-amber-500/10 flex flex-wrap items-center justify-between gap-4"
@@ -860,13 +769,13 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
                   <div>
                     <div className="text-base font-extrabold text-amber-600 dark:text-amber-300">
                       {language === 'bn'
-                        ? 'হোস্টের অনুমতির অপেক্ষা করা হচ্ছে…'
-                        : 'Waiting for Host approval…'}
+                        ? `রুম ${lan.hostingCode || ''} তে সংযুক্ত হচ্ছে…`
+                        : `Connecting to Room ${lan.hostingCode || ''}…`}
                     </div>
                     <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
                       {language === 'bn'
-                        ? `${lan.remoteName || 'হোস্ট'} Accept চাপলেই বোর্ড চালু হয়ে যাবে।`
-                        : `The 3D chessboard starts automatically as soon as ${lan.remoteName || 'the Host'} clicks Accept.`}
+                        ? 'সংযোগ সম্পূর্ণ হলেই স্বয়ংক্রিয়ভাবে ৩ডি দাবার বোর্ড শুরু হবে।'
+                        : 'The 3D chessboard launches automatically as soon as the link is ready.'}
                     </p>
                   </div>
                 </div>
@@ -875,20 +784,151 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
                   onClick={onLeave}
                   className="min-h-[44px] px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold"
                 >
-                  {language === 'bn' ? 'অনুরোধ বাতিল' : 'Cancel Request'}
+                  {language === 'bn' ? 'বাতিল' : 'Cancel'}
                 </button>
               </div>
             ) : (
               <div className="space-y-4">
-                {/* Auto-Discovered Nearby Hosts */}
-                <div className="space-y-2.5">
+                {btSupported && onScanBluetooth && onConnectBluetooth && (
+                  <div
+                    data-testid="lan-bluetooth-join-card"
+                    className="p-4 rounded-xl border-2 border-sky-500/45 bg-sky-500/10 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-sm font-extrabold">
+                        <Bluetooth className="w-4 h-4 text-sky-400 shrink-0" />
+                        <span>
+                          {language === 'bn'
+                            ? 'Bluetooth দিয়ে পাশের ফোনে যোগ দিন'
+                            : 'Join Nearby Phone via Bluetooth'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        data-testid="lan-bluetooth-scan-btn"
+                        disabled={lan.bluetoothScanning}
+                        onClick={handleScanBluetoothClick}
+                        className="min-h-[40px] px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 disabled:opacity-60"
+                      >
+                        {lan.bluetoothScanning ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {lan.bluetoothScanning
+                            ? language === 'bn'
+                              ? 'খোঁজা হচ্ছে…'
+                              : 'Scanning…'
+                            : language === 'bn'
+                            ? 'পাশের ফোন খুঁজুন'
+                            : 'Find Nearby Phones'}
+                        </span>
+                      </button>
+                    </div>
+
+                    {lan.bluetoothDevices.length === 0 ? (
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        {language === 'bn'
+                          ? 'বন্ধুকে আগে "Bluetooth হোস্ট চালু করুন" চাপতে বলুন, তারপর এখানে "পাশের ফোন খুঁজুন" চাপুন।'
+                          : 'Ask your friend to start Bluetooth Host first, then tap Find Nearby Phones.'}
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {lan.bluetoothDevices.map((dev) => (
+                          <div
+                            key={dev.address}
+                            className="p-3 rounded-xl border border-sky-500/35 bg-white dark:bg-[#10192B] flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-slate-900 dark:text-white truncate flex items-center gap-2">
+                                <span>{dev.name}</span>
+                                {dev.bonded && (
+                                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-500 font-semibold">
+                                    Paired
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-400 truncate">
+                                {dev.address}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleConnectBluetoothClick(dev.address)}
+                              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs shrink-0"
+                            >
+                              {language === 'bn' ? 'সংযুক্ত হন' : 'Connect'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Primary 4-Digit Room Code Entry */}
+                <form
+                  onSubmit={handleManualJoinSubmit}
+                  data-testid="lan-join-manual-form"
+                  className="p-4 rounded-xl border border-amber-500/40 bg-white dark:bg-[#10192B] space-y-3"
+                >
+                  <div>
+                    <label
+                      htmlFor={joinTargetInputId}
+                      className="block text-sm font-extrabold text-slate-900 dark:text-white"
+                    >
+                      {language === 'bn'
+                        ? '৪ সংখ্যার রুম কোড লিখুন'
+                        : 'Enter 4-Digit Room Code'}
+                    </label>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {language === 'bn'
+                        ? 'বন্ধুর স্ক্রিনে দেখানো ৪ সংখ্যার কোডটি লিখুন এবং Join চাপুন।'
+                        : 'Type the 4-digit code shown on the Host screen and click Join to connect instantly.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <input
+                      id={joinTargetInputId}
+                      data-testid="lan-join-input"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      value={joinTargetInput}
+                      onChange={(e) => {
+                        setJoinTargetInput(e.target.value);
+                        if (localError) setLocalError(null);
+                      }}
+                      placeholder={language === 'bn' ? 'যেমন: 4892' : 'e.g. 4892'}
+                      className="flex-1 min-h-[50px] px-4 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B1220] text-lg font-mono font-bold tracking-[0.18em] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+                    />
+                    <button
+                      type="submit"
+                      data-testid="lan-join-submit-btn"
+                      disabled={!joinTargetInput.trim() || lan.joinRequestStatus === 'sending'}
+                      className="min-h-[50px] px-7 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 border-b-[3px] border-amber-700 text-slate-950 font-extrabold text-sm sm:text-base disabled:opacity-45 transition-all whitespace-nowrap"
+                    >
+                      {lan.joinRequestStatus === 'sending'
+                        ? language === 'bn'
+                          ? 'সংযুক্ত হচ্ছে…'
+                          : 'Joining…'
+                        : language === 'bn'
+                        ? 'যোগ দিন (Join)'
+                        : 'Join'}
+                    </button>
+                  </div>
+                </form>
+
+                {/* Auto-Discovered Nearby Rooms */}
+                <div className="space-y-2.5 pt-1">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-sm font-extrabold flex items-center gap-2">
                       <Wifi className="w-4 h-4 text-emerald-500" />
                       <span>
                         {language === 'bn'
-                          ? 'নিকটবর্তী সক্রিয় হোস্ট (অটো-ডিসকভার)'
-                          : 'Nearby Active Hosts (Auto-Discovered)'}
+                          ? 'নিকটবর্তী সক্রিয় রুম'
+                          : 'Nearby Active Rooms'}
                       </span>
                     </h3>
                     <button
@@ -904,10 +944,10 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
 
                   <div data-testid="lan-discovered-hosts" className="space-y-2">
                     {lan.discoveredHosts.length === 0 ? (
-                      <div className="p-4 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/60 dark:bg-[#10192B] text-xs text-slate-500 dark:text-slate-400">
+                      <div className="p-3.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-white/60 dark:bg-[#10192B] text-xs text-slate-500 dark:text-slate-400">
                         {language === 'bn'
-                          ? 'এখনো কোনো হোস্ট পাওয়া যায়নি। বন্ধুকে "হোস্ট গেম তৈরি করুন" চাপতে বলুন অথবা নিচে হোস্ট কোড / IP লিখুন।'
-                          : 'No nearby hosts discovered yet. Have your friend tap "Create Host Game", or enter their Host Code / local IP below.'}
+                          ? 'এখনো কোনো রুম দেখা যাচ্ছে না—উপরে ৪ সংখ্যার কোড লিখে সরাসরি যোগ দিন।'
+                          : 'No active rooms listed yet—type your friend’s 4-digit room code above to connect.'}
                       </div>
                     ) : (
                       lan.discoveredHosts.map((host) => {
@@ -924,7 +964,7 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
                               </div>
                               <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                                 {language === 'bn' ? tc.labelBn : tc.labelEn} ·{' '}
-                                {language === 'bn' ? 'কোড:' : 'Code:'}{' '}
+                                {language === 'bn' ? 'কোড:' : 'Room:'}{' '}
                                 <span className="font-mono font-bold text-emerald-500">
                                   {host.code}
                                 </span>
@@ -938,7 +978,7 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
                               className="min-h-[44px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs sm:text-sm inline-flex items-center gap-1.5 transition-colors disabled:opacity-50"
                             >
                               <UserPlus className="w-4 h-4 shrink-0" />
-                              <span>{language === 'bn' ? 'যোগ দিন' : 'Join Host'}</span>
+                              <span>{language === 'bn' ? 'যোগ দিন' : 'Join'}</span>
                             </button>
                           </div>
                         );
@@ -946,302 +986,23 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
                     )}
                   </div>
                 </div>
-
-                {/* Manual Host Code or Local IP Entry */}
-                <form
-                  onSubmit={handleManualJoinSubmit}
-                  data-testid="lan-join-manual-form"
-                  className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-2"
-                >
-                  <label
-                    htmlFor={joinTargetInputId}
-                    className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
-                  >
-                    {language === 'bn'
-                      ? 'হোস্ট কোড বা লোকাল IP দিয়ে যোগ দিন'
-                      : 'Or join by Host Code or Local IP'}
-                  </label>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <input
-                      id={joinTargetInputId}
-                      data-testid="lan-join-input"
-                      type="text"
-                      value={joinTargetInput}
-                      onChange={(e) => {
-                        setJoinTargetInput(e.target.value);
-                        if (localError) setLocalError(null);
-                      }}
-                      placeholder={
-                        language === 'bn'
-                          ? 'হোস্ট কোড (4821) বা IP (192.168.43.1)'
-                          : 'Host Code (4821) or IP (192.168.43.1)'
-                      }
-                      className="flex-1 min-h-[46px] px-3.5 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#10192B] text-sm font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
-                    />
-                    <button
-                      type="submit"
-                      data-testid="lan-join-submit-btn"
-                      disabled={!joinTargetInput.trim() || lan.joinRequestStatus === 'sending'}
-                      className="min-h-[46px] px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-sm disabled:opacity-45 transition-colors whitespace-nowrap"
-                    >
-                      {lan.joinRequestStatus === 'sending'
-                        ? language === 'bn'
-                          ? 'পাঠানো হচ্ছে…'
-                          : 'Sending…'
-                        : language === 'bn'
-                        ? 'যোগ দিন'
-                        : 'Join Host'}
-                    </button>
-                  </div>
-                </form>
               </div>
             )}
           </>
         )}
       </div>
 
-      {/* Collapsible Peer-to-Peer WebRTC QR Fallback (for air-gapped offline without server) */}
-      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B] overflow-hidden">
-        <button
-          type="button"
-          aria-expanded={qrFallbackOpen}
-          data-testid="lan-qr-fallback-toggle"
-          onClick={() => setQrFallbackOpen((v) => !v)}
-          className="w-full min-h-[46px] px-4 py-3 flex items-center justify-between gap-2 text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800/60"
-        >
-          <span className="inline-flex items-center gap-2">
-            <QrCode className="w-4 h-4 text-emerald-500 shrink-0" />
-            <span>
-              {language === 'bn'
-                ? 'অফলাইন পিয়ার-টু-পিয়ার QR কোড পদ্ধতি (সার্ভার ছাড়া)'
-                : 'Peer-to-Peer QR Code Mode (Air-gapped Fallback)'}
-            </span>
-          </span>
-          {qrFallbackOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-        </button>
-
-        {qrFallbackOpen && (
-          <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
-            <div
-              role="status"
-              data-testid="lan-connection-state"
-              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
-            >
-              <span className="font-semibold">
-                {language === 'bn' ? connMeta.bn : connMeta.en} ({lan.connectionState})
-              </span>
-              {!isWebRtcSupported() && (
-                <span className="text-rose-400">
-                  {language === 'bn'
-                    ? LAN_ERRORS.WEBRTC_UNSUPPORTED.bn
-                    : LAN_ERRORS.WEBRTC_UNSUPPORTED.en}
-                </span>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
-              {/* Left: Host Offer / Guest Answer QR */}
-              <div
-                data-testid="lan-qr-display"
-                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] space-y-3"
-              >
-                {!lan.role && (
-                  <>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {(['w', 'b', 'random'] as const).map((c) => (
-                        <button
-                          key={c}
-                          type="button"
-                          onClick={() => setColorPref(c)}
-                          className={`py-2 rounded-lg text-xs font-semibold border ${
-                            colorPref === c
-                              ? 'bg-emerald-500 text-slate-950 border-emerald-500'
-                              : 'border-slate-300 dark:border-slate-700'
-                          }`}
-                        >
-                          {c === 'w'
-                            ? t.play.white
-                            : c === 'b'
-                            ? t.play.black
-                            : language === 'bn'
-                            ? 'দৈব'
-                            : 'Random'}
-                        </button>
-                      ))}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleStartQrHostClick}
-                      className="w-full min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs sm:text-sm"
-                    >
-                      {language === 'bn' ? 'QR হোস্ট রুম তৈরি করুন' : 'Generate Offer QR Code'}
-                    </button>
-                  </>
-                )}
-
-                {lan.transportMode === 'webrtc_qr' && lan.role && (
-                  <div className="flex flex-col items-center text-center gap-3">
-                    {qrDataUrl ? (
-                      <img
-                        src={qrDataUrl}
-                        alt="LAN Pairing QR Code"
-                        className="w-48 h-48 rounded-xl bg-white p-2 border border-slate-200"
-                      />
-                    ) : (
-                      <div className="w-48 h-48 rounded-xl bg-slate-200 dark:bg-slate-800 flex items-center justify-center text-xs text-slate-500">
-                        {language === 'bn' ? 'QR কোড তৈরি হচ্ছে…' : 'Generating QR…'}
-                      </div>
-                    )}
-
-                    {codeToDisplay && (
-                      <div className="w-full space-y-2 text-left">
-                        <textarea
-                          id={copyCodeId}
-                          data-testid="lan-connection-code-text"
-                          readOnly
-                          rows={2}
-                          value={codeToDisplay}
-                          onFocus={(e) => e.currentTarget.select()}
-                          className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#10192B] text-[11px] font-mono"
-                        />
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            data-testid="lan-copy-code-btn"
-                            onClick={() => void handleCopy(codeToDisplay, 'qr-code')}
-                            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold"
-                          >
-                            {copiedKey === 'qr-code' ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-500" />
-                            ) : (
-                              <Copy className="w-3.5 h-3.5" />
-                            )}
-                            <span>{language === 'bn' ? 'কপি' : 'Copy'}</span>
-                          </button>
-                          <button
-                            type="button"
-                            data-testid="lan-download-qr-btn"
-                            disabled={!qrDataUrl}
-                            onClick={handleDownloadQr}
-                            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-semibold disabled:opacity-40"
-                          >
-                            <Download className="w-3.5 h-3.5" />
-                            <span>{language === 'bn' ? 'সংরক্ষণ' : 'Save PNG'}</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Right: Camera Scanner & Paste Code */}
-              <div
-                data-testid="lan-camera-scanner"
-                className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] space-y-3"
-              >
-                <div className="flex items-center gap-2 text-xs font-bold">
-                  <ScanLine className="w-4 h-4 text-amber-500" />
-                  <span>{language === 'bn' ? 'QR স্ক্যান / কোড পেস্ট' : 'QR Scanner / Paste Code'}</span>
-                </div>
-
-                {cameraOpen && (
-                  <div className="relative rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-950 overflow-hidden">
-                    <video ref={videoRef} className="w-full max-h-48 object-cover" muted playsInline />
-                  </div>
-                )}
-                <canvas ref={canvasRef} className="hidden" />
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    data-testid="lan-toggle-camera-btn"
-                    onClick={() => {
-                      if (cameraOpen) stopCamera();
-                      else if (lan.role === 'host') void startQrScanner('host_answer');
-                      else void startQrScanner('join_offer');
-                    }}
-                    className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs"
-                  >
-                    {cameraOpen ? <CameraOff className="w-4 h-4" /> : <Camera className="w-4 h-4" />}
-                    <span>
-                      {cameraOpen
-                        ? language === 'bn'
-                          ? 'বন্ধ করুন'
-                          : 'Stop'
-                        : language === 'bn'
-                        ? 'ক্যামেরা'
-                        : 'Camera'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="lan-upload-qr-btn"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold"
-                  >
-                    <ImageUp className="w-4 h-4 text-emerald-500" />
-                    <span>{language === 'bn' ? 'ছবি আপলোড' : 'QR Image'}</span>
-                  </button>
-                  <input
-                    id={qrFileInputId}
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={handleQrImageUpload}
-                    className="hidden"
-                  />
-                </div>
-
-                <textarea
-                  id={pasteCodeId}
-                  data-testid="lan-paste-code-input"
-                  rows={2}
-                  value={pasteInput}
-                  onChange={(e) => setPasteInput(e.target.value)}
-                  placeholder={
-                    lan.role === 'host'
-                      ? language === 'bn'
-                        ? 'গেস্টের উত্তর কোড পেস্ট করুন…'
-                        : 'Paste guest answer code…'
-                      : language === 'bn'
-                      ? 'হোস্টের অফার কোড পেস্ট করুন…'
-                      : 'Paste host offer code…'
-                  }
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#10192B] text-xs font-mono"
-                />
-                <button
-                  type="button"
-                  data-testid="lan-submit-code-btn"
-                  disabled={!pasteInput.trim()}
-                  onClick={handleSubmitPastedCode}
-                  className="w-full min-h-[42px] rounded-xl bg-emerald-500 text-slate-950 font-bold text-xs disabled:opacity-40"
-                >
-                  {lan.role === 'host'
-                    ? language === 'bn'
-                      ? 'সংযুক্ত করুন'
-                      : 'Connect & Start'
-                    : language === 'bn'
-                    ? 'কোড দিয়ে যোগ দিন'
-                    : 'Join with QR Code'}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
       {/* Compatibility Footnote */}
-      <div className="pt-2 text-[11px] text-slate-500 dark:text-slate-400 flex items-start gap-2">
+      <div className="pt-1 text-[11px] text-slate-500 dark:text-slate-400 flex items-start gap-2">
         <Smartphone className="w-4 h-4 shrink-0 mt-0.5 text-emerald-500" />
         <p>
           {language === 'bn'
-            ? 'দুই বন্ধু একই Wi-Fi বা মোবাইল হটস্পটে সংযুক্ত হয়ে একজন "হোস্ট তৈরি করুন" এবং অন্যজন "হোস্টে যোগ দিন" চাপুন। হোস্ট Accept চাপলেই সাথে সাথে ৩ডি বোর্ডে খেলা শুরু হবে।'
-            : 'Connect both devices to the same Wi-Fi or mobile hotspot. One player creates a host match and the friend taps Join Host—the 3D board starts immediately on Accept.'}
+            ? 'দুই বন্ধু একই Wi-Fi বা মোবাইল হটস্পটে সংযুক্ত হয়ে একজন "রুম তৈরি করুন" চাপুন এবং অন্যজন ৪ সংখ্যার কোড লিখে "Join" চাপুন—কোনো ক্যামেরা বা QR কোডের প্রয়োজন নেই।'
+            : 'Connect both devices to the same Wi-Fi or mobile hotspot. One player creates a room for a 4-digit code and the second types it and clicks Join—no camera or QR permissions required.'}
         </p>
       </div>
 
-      {/* Host Confirmation Modal when a Joining Player Requests to Join */}
+      {/* Host Confirmation Modal (if triggered via manual approval flow) */}
       <Modal
         open={lan.role === 'host' && Boolean(lan.pendingJoinRequest)}
         onClose={() => onRespondJoinRequest(false)}

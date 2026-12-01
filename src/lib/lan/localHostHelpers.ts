@@ -25,7 +25,21 @@ export type ParsedJoinTarget =
   | { kind: 'invalid' };
 
 /**
- * Normalizes a user-typed host code (e.g. "cb-4821", "4821", " AB12 ").
+ * Generates a random 4-digit numeric room code (1000-9999).
+ */
+export function generateFourDigitRoomCode(): string {
+  return String(Math.floor(1000 + Math.random() * 9000));
+}
+
+/**
+ * Returns true if the normalized string is strictly a 4-digit room code.
+ */
+export function isValidFourDigitRoomCode(raw: string): boolean {
+  return /^\d{4}$/.test(raw.trim());
+}
+
+/**
+ * Normalizes a user-typed host code (e.g. "cb-4821", "4821", " 4892 ").
  */
 export function normalizeLanHostCode(raw: string): string {
   const trimmed = raw.trim().toUpperCase().replace(/^CB[-_:\s]*/i, '');

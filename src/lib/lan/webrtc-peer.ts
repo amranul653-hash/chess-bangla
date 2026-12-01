@@ -116,7 +116,7 @@ export class LanWebRtcPeer {
     };
   }
 
-  private waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 2200): Promise<void> {
+  private waitForIceGathering(pc: RTCPeerConnection, timeoutMs = 1200): Promise<void> {
     if (pc.iceGatheringState === 'complete') return Promise.resolve();
     return new Promise((resolve) => {
       const timer = setTimeout(resolve, timeoutMs);
@@ -131,7 +131,7 @@ export class LanWebRtcPeer {
     });
   }
 
-  public async createHostOffer(hostName: string): Promise<string> {
+  public async createOfferPayload(hostName: string): Promise<LanSignalPayload> {
     this.close();
     this.onConnectionChange?.('waiting_for_player');
     const pc = this.createPeerConnection();
@@ -144,13 +144,73 @@ export class LanWebRtcPeer {
     await this.waitForIceGathering(pc);
 
     const sdp = pc.localDescription?.sdp ?? offer.sdp ?? '';
-    return encodeSignalCode({
+    return {
       v: 1,
       type: 'offer',
       sdp,
       sessionId: this.sessionId,
       name: hostName.slice(0, 20),
-    });
+    };
+  }
+
+  public async acceptOfferPayload(
+    offerPayload: LanSignalPayload,
+    guestName: string
+  ): Promise<{
+    answerPayload: LanSignalPayload;
+    hostName: string;
+    sessionId: string;
+  }> {
+    if (offerPayload.type !== 'offer') {
+      throw new Error('INVALID_CODE');
+    }
+    this.close();
+    this.sessionId = offerPayload.sessionId;
+    this.onConnectionChange?.('connecting');
+    const pc = this.createPeerConnection();
+    this.pc = pc;
+    pc.ondatachannel = (event) => {
+      this.attachDataChannel(event.channel);
+    };
+
+    await pc.setRemoteDescription({ type: 'offer', sdp: offerPayload.sdp });
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await this.waitForIceGathering(pc);
+
+    const sdp = pc.localDescription?.sdp ?? answer.sdp ?? '';
+    return {
+      answerPayload: {
+        v: 1,
+        type: 'answer',
+        sdp,
+        sessionId: this.sessionId,
+        name: guestName.slice(0, 20),
+      },
+      hostName: offerPayload.name,
+      sessionId: offerPayload.sessionId,
+    };
+  }
+
+  public async completeHandshakePayload(
+    answerPayload: LanSignalPayload
+  ): Promise<{ guestName: string }> {
+    if (answerPayload.type !== 'answer' || answerPayload.sessionId !== this.sessionId) {
+      throw new Error('INVALID_CODE');
+    }
+    if (!this.pc) {
+      throw new Error('CONNECTION_FAILED');
+    }
+    if (this.pc.signalingState === 'stable') {
+      throw new Error('GAME_ALREADY_STARTED');
+    }
+    await this.pc.setRemoteDescription({ type: 'answer', sdp: answerPayload.sdp });
+    return { guestName: answerPayload.name };
+  }
+
+  public async createHostOffer(hostName: string): Promise<string> {
+    const payload = await this.createOfferPayload(hostName);
+    return encodeSignalCode(payload);
   }
 
   public async acceptOfferAndCreateAnswer(offerCode: string, guestName: string): Promise<{
@@ -162,30 +222,15 @@ export class LanWebRtcPeer {
     if (!decoded || decoded.type !== 'offer') {
       throw new Error('INVALID_CODE');
     }
-
-    this.close();
-    this.sessionId = decoded.sessionId;
-    this.onConnectionChange?.('connecting');
-    const pc = this.createPeerConnection();
-    this.pc = pc;
-    pc.ondatachannel = (event) => {
-      this.attachDataChannel(event.channel);
+    const { answerPayload, hostName, sessionId } = await this.acceptOfferPayload(
+      decoded,
+      guestName
+    );
+    return {
+      answerCode: encodeSignalCode(answerPayload),
+      hostName,
+      sessionId,
     };
-
-    await pc.setRemoteDescription({ type: 'offer', sdp: decoded.sdp });
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    await this.waitForIceGathering(pc);
-
-    const sdp = pc.localDescription?.sdp ?? answer.sdp ?? '';
-    const answerCode = encodeSignalCode({
-      v: 1,
-      type: 'answer',
-      sdp,
-      sessionId: this.sessionId,
-      name: guestName.slice(0, 20),
-    });
-    return { answerCode, hostName: decoded.name, sessionId: decoded.sessionId };
   }
 
   public async completeHostHandshake(answerCode: string): Promise<{ guestName: string }> {
@@ -193,20 +238,7 @@ export class LanWebRtcPeer {
     if (!decoded || decoded.type !== 'answer') {
       throw new Error('INVALID_CODE');
     }
-    if (decoded.sessionId === this.sessionId && !this.pc) {
-      throw new Error('CONNECTION_FAILED');
-    }
-    if (decoded.sessionId !== this.sessionId) {
-      throw new Error('INVALID_CODE');
-    }
-    if (!this.pc) {
-      throw new Error('CONNECTION_FAILED');
-    }
-    if (this.pc.signalingState === 'stable') {
-      throw new Error('GAME_ALREADY_STARTED');
-    }
-    await this.pc.setRemoteDescription({ type: 'answer', sdp: decoded.sdp });
-    return { guestName: decoded.name };
+    return this.completeHandshakePayload(decoded);
   }
 
   public send(

@@ -22,13 +22,13 @@ export interface OfflineLanGameModalProps {
   onSendJoinRequest: (targetOrCode: string, playerName: string) => void;
   onRespondJoinRequest: (accepted: boolean) => void;
   onRefreshHosts: () => void;
-  onStartHost: (params: {
+  onStartBluetoothHost?: (params: {
     playerName: string;
     colorPref: 'w' | 'b' | 'random';
     timeControlId: TimeControlId;
   }) => void;
-  onJoinOffer: (offerCode: string, playerName: string) => void;
-  onCompleteHost: (answerCode: string) => void;
+  onScanBluetooth?: () => void;
+  onConnectBluetooth?: (address: string, playerName: string) => void;
   onLeave: () => void;
 }
 
@@ -44,9 +44,9 @@ export const OfflineLanGameModal: React.FC<OfflineLanGameModalProps> = ({
   onSendJoinRequest,
   onRespondJoinRequest,
   onRefreshHosts,
-  onStartHost,
-  onJoinOffer,
-  onCompleteHost,
+  onStartBluetoothHost,
+  onScanBluetooth,
+  onConnectBluetooth,
   onLeave,
 }) => {
   const { language, t } = useApp();
@@ -104,9 +104,9 @@ export const OfflineLanGameModal: React.FC<OfflineLanGameModalProps> = ({
           onSendJoinRequest={onSendJoinRequest}
           onRespondJoinRequest={onRespondJoinRequest}
           onRefreshHosts={onRefreshHosts}
-          onStartHost={onStartHost}
-          onJoinOffer={onJoinOffer}
-          onCompleteHost={onCompleteHost}
+          onStartBluetoothHost={onStartBluetoothHost}
+          onScanBluetooth={onScanBluetooth}
+          onConnectBluetooth={onConnectBluetooth}
           onLeave={onLeave}
         />
 

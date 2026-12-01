@@ -112,6 +112,7 @@ import {
   cancelLanHostSession,
   createLanHostSession,
   getDiscoverableLanHostsSnapshot,
+  relayLanWebRtcSignal,
   requestJoinLanHost,
   respondToLanJoinRequest,
 } from '../server/lanStore';
@@ -211,5 +212,45 @@ test('lanStore full Host & Join workflow enforces approval modal, Host=White, Jo
   }
 
   // Clean up test session
+  cancelLanHostSession(session.code, hostId);
+});
+
+test('lanStore generates 4-digit room codes, relays WebRTC signals, and connects instantly on join', () => {
+  const hostId = 'lan-peer-instant-host';
+  const joinerId = 'lan-peer-instant-joiner';
+
+  const session = createLanHostSession({
+    hostPlayerId: hostId,
+    hostName: 'HostOne',
+    timeControlId: '5m',
+  });
+  assert.match(session.code, /^\d{4}$/);
+
+  const sigRes = relayLanWebRtcSignal({
+    rawCode: session.code,
+    senderId: hostId,
+    kind: 'offer',
+    payload: { sdp: 'v=0' },
+  });
+  assert.equal(sigRes.ok, true);
+  if (sigRes.ok) {
+    assert.equal(sigRes.session.offerSignal?.kind, 'offer');
+  }
+
+  const instantJoin = requestJoinLanHost({
+    rawCode: session.code,
+    joinerPlayerId: joinerId,
+    joinerName: 'PlayerTwo',
+    instant: true,
+  });
+  assert.equal(instantJoin.ok, true);
+  if (instantJoin.ok) {
+    assert.equal(instantJoin.instant, true);
+    assert.ok(instantJoin.match);
+    assert.equal(instantJoin.match?.status, 'playing');
+    assert.equal(instantJoin.match?.whitePlayerId, hostId);
+    assert.equal(instantJoin.match?.blackPlayerId, joinerId);
+  }
+
   cancelLanHostSession(session.code, hostId);
 });

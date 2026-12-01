@@ -15,7 +15,8 @@ import { BrandMark } from '../components/ui/BrandMark';
 import { GoogleGIcon, UserAvatar } from '../components/ui/GoogleBrandIcon';
 
 export const LoginPage: React.FC = () => {
-  const { language, refreshSessionUser, signInWithGoogle, authBusy } = useApp();
+  const { language, refreshSessionUser, signInWithGoogle, authBusy, authError, clearAuthError } =
+    useApp();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const nextUrl = searchParams.get('next') || '/account';
@@ -83,6 +84,23 @@ export const LoginPage: React.FC = () => {
           <GoogleGIcon className="w-4 h-4 shrink-0" />
           <span>{language === 'bn' ? 'Google দিয়ে সাইন ইন করুন' : 'Continue with Google'}</span>
         </button>
+
+        {authError && (
+          <div
+            role="alert"
+            className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-400 font-medium flex items-start justify-between gap-2"
+          >
+            <span>{authError}</span>
+            <button
+              type="button"
+              onClick={clearAuthError}
+              className="text-red-300 hover:text-white font-bold shrink-0"
+              aria-label="Dismiss error"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         <div className="relative flex items-center py-0.5">
           <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
@@ -159,7 +177,8 @@ export const LoginPage: React.FC = () => {
 };
 
 export const SignupPage: React.FC = () => {
-  const { language, refreshSessionUser, signInWithGoogle, authBusy } = useApp();
+  const { language, refreshSessionUser, signInWithGoogle, authBusy, authError, clearAuthError } =
+    useApp();
   const navigate = useNavigate();
 
   const handleGoogleSignUp = async () => {
@@ -224,6 +243,23 @@ export const SignupPage: React.FC = () => {
           <GoogleGIcon className="w-4 h-4 shrink-0" />
           <span>{language === 'bn' ? 'Google দিয়ে সাইন আপ করুন' : 'Sign up with Google'}</span>
         </button>
+
+        {authError && (
+          <div
+            role="alert"
+            className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-400 font-medium flex items-start justify-between gap-2"
+          >
+            <span>{authError}</span>
+            <button
+              type="button"
+              onClick={clearAuthError}
+              className="text-red-300 hover:text-white font-bold shrink-0"
+              aria-label="Dismiss error"
+            >
+              ×
+            </button>
+          </div>
+        )}
 
         <div className="relative flex items-center py-0.5">
           <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
