@@ -11,11 +11,13 @@ import {
   XCircle,
 } from 'lucide-react';
 import { LESSON_EXERCISES } from '../../data/lessonExercises';
+import { LESSON_ID_TO_MINI_GAME_ID } from '../../data/pieceMiniGames';
 import { evaluateLessonExerciseMove } from '../../lib/chess/lessonRunner';
 import { playChessMoveSound } from '../../lib/audio/chessSounds';
 import { useApp } from '../../lib/i18n/useTranslation';
 import type { LessonRecord } from '../../types/chess';
 import { ArenaChessBoard } from './ArenaChessBoard';
+import { PieceMiniGameWorkspace } from './PieceMiniGameWorkspace';
 
 interface InteractiveLessonWorkspaceProps {
   lesson: LessonRecord;
@@ -25,6 +27,7 @@ interface InteractiveLessonWorkspaceProps {
   onBackToList: () => void;
   onQuizPassed: (lessonId: string) => void;
   onCompleteLesson: (lesson: LessonRecord, goToNext: boolean) => void;
+  onMarkMiniGameComplete?: (lessonId: string) => void;
 }
 
 export const InteractiveLessonWorkspace: React.FC<InteractiveLessonWorkspaceProps> = ({
@@ -35,9 +38,11 @@ export const InteractiveLessonWorkspace: React.FC<InteractiveLessonWorkspaceProp
   onBackToList,
   onQuizPassed,
   onCompleteLesson,
+  onMarkMiniGameComplete,
 }) => {
-  const { t, language, settings } = useApp();
+  const { t, language, progress, settings } = useApp();
   const plan = LESSON_EXERCISES[lesson.id];
+  const pieceMiniGameId = LESSON_ID_TO_MINI_GAME_ID[lesson.id];
 
   const [fen, setFen] = useState<string>(() => plan?.initialFen ?? lesson.demoFen ?? '');
   const [stepIndex, setStepIndex] = useState<number>(0);
@@ -192,6 +197,18 @@ export const InteractiveLessonWorkspace: React.FC<InteractiveLessonWorkspaceProp
               : 'This lesson and its interactive board drills are part of Pro & Master plans.'}
           </p>
         </div>
+      ) : pieceMiniGameId ? (
+        <PieceMiniGameWorkspace
+          activePieceId={pieceMiniGameId}
+          onSelectPieceId={() => {}}
+          completedLessonIds={progress.completedLessonIds}
+          onCompleteMiniGame={(lessonId) => {
+            onMarkMiniGameComplete?.(lessonId);
+          }}
+          hasNextLesson={hasNextLesson}
+          onNextLesson={() => onCompleteLesson(lesson, true)}
+          showPieceSelector={false}
+        />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Zone: Interactive Practice Board */}

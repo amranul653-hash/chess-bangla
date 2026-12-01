@@ -4,6 +4,7 @@ import {
   BookOpen,
   CheckCircle2,
   Crown,
+  Gamepad2,
   LayoutGrid,
   Lock,
   Map,
@@ -13,29 +14,37 @@ import {
 import { ENDGAME_SCENARIOS, type EndgameScenario } from '../data/endgames';
 import { LESSONS_DATA } from '../data/lessons';
 import { LESSON_EXERCISES } from '../data/lessonExercises';
+import { PIECE_MINI_GAMES } from '../data/pieceMiniGames';
 import { XP_REWARDS } from '../config/xp';
 import {
   markEndgameCompleted,
   readCompletedEndgameIds,
 } from '../lib/chess/endgamePractice';
 import { canAccessLesson } from '../lib/chess/entitlements';
+import type { PieceMiniGameId } from '../lib/chess/pieceMiniGame';
 import { useApp } from '../lib/i18n/useTranslation';
 import { touchStreakAndPractice } from '../lib/repositories/localRepositories';
 import { ArenaChessBoard } from '../components/chess/ArenaChessBoard';
 import { EndgamePracticeModal } from '../components/chess/EndgamePracticeModal';
 import { InteractiveLessonWorkspace } from '../components/chess/InteractiveLessonWorkspace';
 import { LearnPathMap } from '../components/chess/LearnPathMap';
+import { PieceMiniGameWorkspace } from '../components/chess/PieceMiniGameWorkspace';
 import type { LessonLevel, LessonRecord } from '../types/chess';
 
 type CourseTrackFilter = 'all' | LessonLevel;
 type CourseDisplayMode = 'path' | 'list';
+type LearnSectionTab = 'pieces' | 'lessons' | 'endgames';
 
 export const LearnPage: React.FC = () => {
   const { t, language, progress, setProgress, effectivePlan, settings } = useApp();
   const [searchParams] = useSearchParams();
-  const [activeSection, setActiveSection] = useState<'lessons' | 'endgames'>(
-    () => (searchParams.get('tab') === 'endgames' ? 'endgames' : 'lessons')
-  );
+  const [activeSection, setActiveSection] = useState<LearnSectionTab>(() => {
+    const tab = searchParams.get('tab');
+    if (tab === 'endgames') return 'endgames';
+    if (tab === 'lessons' || tab === 'course') return 'lessons';
+    return 'pieces';
+  });
+  const [activePieceId, setActivePieceId] = useState<PieceMiniGameId>('pawn');
   const [displayMode, setDisplayMode] = useState<CourseDisplayMode>('path');
   const [trackFilter, setTrackFilter] = useState<CourseTrackFilter>('all');
   const [activeLesson, setActiveLesson] = useState<LessonRecord | null>(null);
@@ -46,8 +55,11 @@ export const LearnPage: React.FC = () => {
   const [activeEndgame, setActiveEndgame] = useState<EndgameScenario | null>(null);
 
   useEffect(() => {
-    if (searchParams.get('tab') === 'endgames') {
+    const tab = searchParams.get('tab');
+    if (tab === 'endgames') {
       setActiveSection('endgames');
+    } else if (tab === 'lessons' || tab === 'course') {
+      setActiveSection('lessons');
     }
   }, [searchParams]);
 
@@ -91,6 +103,24 @@ export const LearnPage: React.FC = () => {
     });
   };
 
+  const handleCompleteMiniGame = (lessonId: string) => {
+    setProgress((prev) => {
+      const alreadyDone = prev.completedLessonIds.includes(lessonId);
+      const nextLessons = alreadyDone
+        ? prev.completedLessonIds
+        : [...prev.completedLessonIds, lessonId];
+      const xpGain = alreadyDone ? 0 : XP_REWARDS.COMPLETE_LESSON;
+      const updated = touchStreakAndPractice(prev, 3, xpGain);
+      const codes = new Set(updated.unlockedAchievementCodes);
+      codes.add('lesson_learner');
+      return {
+        ...updated,
+        completedLessonIds: nextLessons,
+        unlockedAchievementCodes: Array.from(codes),
+      };
+    });
+  };
+
   const handleCompleteLesson = (lesson: LessonRecord, goToNext: boolean) => {
     setProgress((prev) => {
       const alreadyDone = prev.completedLessonIds.includes(lesson.id);
@@ -119,9 +149,9 @@ export const LearnPage: React.FC = () => {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Hero Banner */}
-      <section className="rounded-2xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-white dark:bg-[#302E2B] p-6 sm:p-8">
+      <section className="rounded-2xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-white dark:bg-[#302E2B] p-4 sm:p-5">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="max-w-2xl space-y-2">
             <div className="inline-flex items-center gap-2 text-xs font-bold text-[#5C8B2F] dark:text-[#81B64C]">
@@ -144,19 +174,45 @@ export const LearnPage: React.FC = () => {
             </p>
           </div>
 
-          {/* Section Switcher: Course (1-26) vs Endgame Scenarios */}
+          {/* Section Switcher: Piece Mini-Game vs Course (1-26) vs Endgame Scenarios */}
           <div
             role="tablist"
             aria-label={language === 'bn' ? 'শিক্ষা বিভাগ' : 'Learn sections'}
-            className="inline-flex items-center gap-1.5 p-1.5 rounded-xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-[#F4F3EF] dark:bg-[#262421] self-start lg:self-auto"
+            className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-[#F4F3EF] dark:bg-[#262421] self-start lg:self-auto"
           >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSection === 'pieces'}
+              data-testid="learn-tab-pieces"
+              onClick={() => {
+                setActiveLesson(null);
+                setActiveSection('pieces');
+              }}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
+                activeSection === 'pieces'
+                  ? 'bg-[#81B64C] text-[#121C08]'
+                  : 'text-slate-600 dark:text-[#C5C2BC] hover:bg-slate-200/70 dark:hover:bg-[#383531]'
+              }`}
+            >
+              <Gamepad2 className="w-4 h-4 shrink-0" />
+              <span>{language === 'bn' ? 'গুটি চালনা গেম' : 'Piece Mini-Game'}</span>
+              <span className="px-1.5 py-0.5 rounded bg-black/15 text-[10px] font-extrabold tabular-nums">
+                {
+                  PIECE_MINI_GAMES.filter((g) =>
+                    progress.completedLessonIds.includes(g.lessonId)
+                  ).length
+                }
+                /{PIECE_MINI_GAMES.length}
+              </span>
+            </button>
             <button
               type="button"
               role="tab"
               aria-selected={activeSection === 'lessons'}
               data-testid="learn-tab-lessons"
               onClick={() => setActiveSection('lessons')}
-              className={`inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
                 activeSection === 'lessons'
                   ? 'bg-[#81B64C] text-[#121C08]'
                   : 'text-slate-600 dark:text-[#C5C2BC] hover:bg-slate-200/70 dark:hover:bg-[#383531]'
@@ -174,14 +230,14 @@ export const LearnPage: React.FC = () => {
                 setActiveLesson(null);
                 setActiveSection('endgames');
               }}
-              className={`inline-flex items-center gap-2 px-4 py-2 min-h-[40px] rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
+              className={`inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-lg text-xs sm:text-sm font-bold transition-colors whitespace-nowrap ${
                 activeSection === 'endgames'
                   ? 'bg-[#81B64C] text-[#121C08]'
                   : 'text-slate-600 dark:text-[#C5C2BC] hover:bg-slate-200/70 dark:hover:bg-[#383531]'
               }`}
             >
               <Crown className="w-4 h-4 shrink-0" />
-              <span>{language === 'bn' ? 'এন্ডগেম অনুশীলন' : 'Endgame Scenarios'}</span>
+              <span>{language === 'bn' ? 'এন্ডগেম অনুশীলন' : 'Endgames'}</span>
               <span className="px-1.5 py-0.5 rounded bg-black/15 text-[10px] font-extrabold tabular-nums">
                 {completedEndgameIds.length}/{ENDGAME_SCENARIOS.length}
               </span>
@@ -256,8 +312,15 @@ export const LearnPage: React.FC = () => {
         )}
       </section>
 
-      {/* Active Lesson OR Winding Path Map OR Card Grid OR Endgame Scenarios */}
-      {activeSection === 'lessons' ? (
+      {/* Piece Mini-Game OR Active Lesson OR Winding Path Map OR Card Grid OR Endgame Scenarios */}
+      {activeSection === 'pieces' ? (
+        <PieceMiniGameWorkspace
+          activePieceId={activePieceId}
+          onSelectPieceId={setActivePieceId}
+          completedLessonIds={progress.completedLessonIds}
+          onCompleteMiniGame={handleCompleteMiniGame}
+        />
+      ) : activeSection === 'lessons' ? (
         activeLesson ? (
           <InteractiveLessonWorkspace
             lesson={activeLesson}
@@ -270,6 +333,7 @@ export const LearnPage: React.FC = () => {
             onBackToList={() => setActiveLesson(null)}
             onQuizPassed={handleQuizPassed}
             onCompleteLesson={handleCompleteLesson}
+            onMarkMiniGameComplete={handleCompleteMiniGame}
           />
         ) : displayMode === 'path' ? (
           <LearnPathMap

@@ -41,8 +41,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     authBusy,
     authError,
     clearAuthError,
+    immersivePlayActive,
   } = useApp();
   const location = useLocation();
+  const isImmersiveGame = immersivePlayActive && location.pathname.startsWith('/play');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const navItems = [
@@ -336,7 +338,13 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           </div>
         </header>
 
-        <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 py-6 pb-10 lg:pb-8">
+        <main
+          className={
+            isImmersiveGame
+              ? 'flex-1 w-full max-w-[1280px] mx-auto px-2.5 sm:px-6 py-2 h-[calc(100dvh-4rem)] overflow-hidden flex flex-col'
+              : 'flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 py-6 pb-10 lg:pb-8'
+          }
+        >
           {authError && (
             <div
               role="alert"
@@ -356,8 +364,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           {children}
         </main>
 
-        {/* Footer */}
-        <footer className="border-t border-slate-200 dark:border-slate-800/80 px-6 py-5 pb-56 lg:pb-5 text-xs text-slate-500 dark:text-slate-400">
+        {/* Footer (hidden during locked active gameplay) */}
+        {!isImmersiveGame && (
+          <footer className="border-t border-slate-200 dark:border-slate-800/80 px-6 py-5 pb-56 lg:pb-5 text-xs text-slate-500 dark:text-slate-400">
           <div className="max-w-[1280px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="font-medium">{t.footerCredit}</div>
             <div className="flex flex-wrap items-center gap-4">
@@ -377,12 +386,13 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 Guidelines
               </Link>
             </div>
-          </div>
-        </footer>
+            </div>
+          </footer>
+        )}
       </div>
 
       {/* Mobile Prominent 3D Tactile Green Play Button above Bottom Nav */}
-      {!location.pathname.startsWith('/play') && (
+      {!location.pathname.startsWith('/play') && !location.pathname.startsWith('/learn') && (
         <Link
           to="/play"
           data-testid="mobile-floating-play-btn"
@@ -392,12 +402,13 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         </Link>
       )}
 
-      {/* Mobile Bottom Navigation (Home, Learn, Puzzles, Progress only) */}
-      <nav
-        aria-label="Mobile quick navigation"
-        data-testid="mobile-bottom-nav"
-        className="lg:hidden fixed bottom-10 inset-x-0 mx-3 z-30 h-16 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-white/90 dark:bg-[#0B1220]/90 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.45)] grid grid-cols-4 px-1"
-      >
+      {/* Mobile Bottom Navigation (hidden during active game so bottom action bar stays unobstructed) */}
+      {!isImmersiveGame && (
+        <nav
+          aria-label="Mobile quick navigation"
+          data-testid="mobile-bottom-nav"
+          className="lg:hidden fixed bottom-10 inset-x-0 mx-3 z-30 h-16 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-white/90 dark:bg-[#0B1220]/90 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.45)] grid grid-cols-4 px-1"
+        >
         {navItems
           .filter((item) => item.to !== '/play')
           .slice(0, 4)
@@ -421,7 +432,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               </NavLink>
             );
           })}
-      </nav>
+        </nav>
+      )}
 
       {/* Mobile Slide-out Drawer */}
       {mobileDrawerOpen && (

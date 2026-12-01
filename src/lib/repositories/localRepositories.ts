@@ -35,7 +35,7 @@ const KEYS = {
 export const DEFAULT_SETTINGS: AppSettings = {
   language: 'bn',
   theme: 'dark',
-  boardTheme: 'classic',
+  boardTheme: 'emerald',
   pieceTheme: 'standard',
   showCoordinates: true,
   showLegalDots: true,

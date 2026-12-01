@@ -37,6 +37,8 @@ interface AppContextValue {
   authError: string | null;
   clearAuthError: () => void;
   effectivePlan: PlanTier;
+  immersivePlayActive: boolean;
+  setImmersivePlayActive: (active: boolean) => void;
 }
 
 const GUEST_USER: CurrentUser = {
@@ -59,6 +61,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [user, setUser] = useState<CurrentUser>(GUEST_USER);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [immersivePlayActive, setImmersivePlayActive] = useState(false);
 
   const exchangeFirebaseTokenWithServer = useCallback(async (fbUser: FirebaseUser) => {
     const optimistic = buildOptimisticGoogleUser(fbUser);
@@ -216,6 +219,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         authError,
         clearAuthError: () => setAuthError(null),
         effectivePlan,
+        immersivePlayActive,
+        setImmersivePlayActive,
       }}
     >
       {children}

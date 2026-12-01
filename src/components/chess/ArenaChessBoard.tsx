@@ -39,28 +39,28 @@ const BOARD_PALETTES: Record<
     frameCoordText: 'text-[#281408]/95',
   },
   emerald: {
-    light: '#E8ECE3',
-    dark: '#226B52',
-    lightClass: 'shadow-[inset_0_0_0_1px_rgba(6,44,32,0.18)]',
-    darkClass: 'shadow-[inset_0_0_0_1px_rgba(4,24,18,0.42)]',
-    bezel: 'bg-gradient-to-br from-[#1A4336] via-[#112C24] to-[#0B1E18]',
-    casingClass: 'bg-gradient-to-b from-[#16382D] to-[#081712]',
-    slabGradient: 'linear-gradient(180deg, #163A2F 0%, #0D241D 58%, #06130F 100%)',
-    border: 'border-emerald-950/90',
+    light: '#EEEED2',
+    dark: '#769656',
+    lightClass: 'shadow-[inset_0_0_0_1px_rgba(62,88,36,0.12)]',
+    darkClass: 'shadow-[inset_0_0_0_1px_rgba(32,52,16,0.22)]',
+    bezel: 'bg-gradient-to-br from-[#3D4E2B] via-[#2C391F] to-[#1E2715]',
+    casingClass: 'bg-gradient-to-b from-[#334124] to-[#161E0F]',
+    slabGradient: 'linear-gradient(180deg, #3A4A29 0%, #242E19 58%, #141B0D 100%)',
+    border: 'border-[#2B381E]',
     textureClass: 'cb-board-texture-emerald',
-    frameCoordText: 'text-emerald-100/80',
+    frameCoordText: 'text-[#ECEED4]/90',
   },
   midnight: {
-    light: '#CBD5E1',
-    dark: '#2C3E57',
-    lightClass: 'shadow-[inset_0_0_0_1px_rgba(15,23,42,0.2)]',
-    darkClass: 'shadow-[inset_0_0_0_1px_rgba(2,6,23,0.45)]',
-    bezel: 'bg-gradient-to-br from-[#334155] via-[#1E293B] to-[#0F172A]',
-    casingClass: 'bg-gradient-to-b from-[#253247] to-[#0A101D]',
-    slabGradient: 'linear-gradient(180deg, #243247 0%, #111A2B 58%, #060B16 100%)',
-    border: 'border-slate-900',
+    light: '#E2E7EE',
+    dark: '#5E6E82',
+    lightClass: 'shadow-[inset_0_0_0_1px_rgba(15,23,42,0.16)]',
+    darkClass: 'shadow-[inset_0_0_0_1px_rgba(15,23,42,0.34)]',
+    bezel: 'bg-gradient-to-br from-[#475569] via-[#334155] to-[#1E293B]',
+    casingClass: 'bg-gradient-to-b from-[#3B495E] to-[#141C29]',
+    slabGradient: 'linear-gradient(180deg, #3E4C61 0%, #222B3B 58%, #0F1520 100%)',
+    border: 'border-slate-700',
     textureClass: 'cb-board-texture-midnight',
-    frameCoordText: 'text-slate-200/80',
+    frameCoordText: 'text-slate-200/90',
   },
   tournament: {
     light: '#EEEED2',
@@ -133,6 +133,7 @@ interface ArenaChessBoardProps {
   allowedColor?: PlayerColor | 'both';
   onMoveAttempt?: (from: Square, to: Square) => void;
   ariaLabel?: string;
+  containerClassName?: string;
 }
 
 function squareToGrid(square: Square, orientation: PlayerColor): { col: number; row: number } {
@@ -186,6 +187,7 @@ export const ArenaChessBoard: React.FC<ArenaChessBoardProps> = ({
   allowedColor = 'both',
   onMoveAttempt,
   ariaLabel = 'Interactive Chessboard',
+  containerClassName = 'max-w-[504px]',
 }) => {
   const boardRef = useRef<HTMLDivElement | null>(null);
   const [selectedSquare, setSelectedSquare] = useState<Square | null>(null);
@@ -508,7 +510,7 @@ export const ArenaChessBoard: React.FC<ArenaChessBoardProps> = ({
   const orderedFiles = orientation === 'w' ? FILES : [...FILES].reverse();
 
   return (
-    <div className={`w-full max-w-[504px] relative ${perspective3d ? 'cb-board-3d-stage' : ''}`}>
+    <div className={`w-full ${containerClassName} relative ${perspective3d ? 'cb-board-3d-stage' : ''}`}>
       {/* Elevated Tabletop Ambient & Directional Cast Shadow Underneath 3D Board */}
       {perspective3d && (
         <div

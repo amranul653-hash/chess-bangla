@@ -4,26 +4,17 @@ import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Bot,
-  ChevronDown,
-  ChevronUp,
-  Cpu,
   Flag,
   FolderOpen,
   Globe,
-  Handshake,
-  HelpCircle,
   Lightbulb,
   Loader2,
   Menu,
   RotateCcw,
   SearchCheck,
   Sparkles,
-  Trash2,
   Undo2,
-  User,
   Users,
-  Volume2,
-  VolumeX,
   Wifi,
 } from 'lucide-react';
 import { z } from 'zod';
@@ -33,7 +24,9 @@ import {
   FloatingBoardReactions,
   type FloatingReactionBurst,
 } from '../components/chess/FloatingBoardReactions';
+import { GameOptionsModal } from '../components/chess/GameOptionsModal';
 import { GameReviewModal } from '../components/chess/GameReviewModal';
+import { HorizontalMoveBar } from '../components/chess/HorizontalMoveBar';
 import { LiveCoachTacticalPanel } from '../components/chess/LiveCoachTacticalPanel';
 import { MatchChatPanel } from '../components/chess/MatchChatPanel';
 import { MoveHistorySidebar } from '../components/chess/MoveHistorySidebar';
@@ -41,12 +34,18 @@ import { OfflineLanGameModal } from '../components/chess/OfflineLanGameModal';
 import { OfflineLanSetup } from '../components/chess/OfflineLanSetup';
 import { OfflineMatchHistory } from '../components/chess/OfflineMatchHistory';
 import { OnlineArenaPanel } from '../components/chess/OnlineArenaPanel';
+import { OpponentDialogueCard } from '../components/chess/OpponentDialogueCard';
 import { PlayHubFlow, type PlayHubLaunchConfig } from '../components/chess/PlayHubFlow';
 import { BrandMark } from '../components/ui/BrandMark';
 import { Modal } from '../components/ui/Modal';
 import { useChessClock } from '../hooks/useChessClock';
 import { useLanGame } from '../hooks/useLanGame';
 import { getLanConnectionStateMeta } from '../lib/lan/lan-setup-helpers';
+import {
+  buildOpponentDialogue,
+  computeUndoTransition,
+  getOpponentPersona,
+} from '../lib/chess/activeGameDialogue';
 import { formatClockMs, TIME_CONTROLS } from '../lib/chess/clock';
 import {
   formatCustomClockLabel,
@@ -64,7 +63,6 @@ import {
 } from '../lib/chess/rules';
 import { ChessEngineService } from '../lib/chess/stockfish/engineService';
 import { pickSmartMoveHint } from '../lib/chess/moveHint';
-import { formatBoardLevelLabel, formatBoardTurnLabel } from '../lib/chess/turnLabels';
 import {
   appendChatMessageIdempotent,
   createSystemChatMessage,
@@ -78,7 +76,6 @@ import {
   playChessSound,
   type ChessSoundEvent,
 } from '../lib/audio/chessSounds';
-import woodenTabletopBg from '../assets/images/wooden_tabletop_bg_1795782630717.jpg';
 import { useApp } from '../lib/i18n/useTranslation';
 import {
   clearActiveLocalGameSnapshot,
@@ -133,7 +130,16 @@ const activeLocalSchema = z.object({
 });
 
 export const PlayPage: React.FC = () => {
-  const { t, language, settings, updateSettings, progress, setProgress, user, effectivePlan } = useApp();
+  const {
+    t,
+    language,
+    settings,
+    progress,
+    setProgress,
+    user,
+    effectivePlan,
+    setImmersivePlayActive,
+  } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const rawModeParam = searchParams.get('mode') as PlayTab | null;
@@ -151,7 +157,6 @@ export const PlayPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<PlayTab>(resolvedInitialTab);
   const [orientation, setOrientation] = useState<PlayerColor>('w');
-  const [howToOpen, setHowToOpen] = useState(false);
 
   // Local / Computer / Coach game state
   const [timeControlId, setTimeControlId] = useState<TimeControlId>(
@@ -201,7 +206,8 @@ export const PlayPage: React.FC = () => {
   const [showMoveHint, setShowMoveHint] = useState(false);
   const [hintText, setHintText] = useState<string | null>(null);
   const [hintSquares, setHintSquares] = useState<{ from: Square; to: Square } | null>(null);
-  const [tabletopMenuOpen, setTabletopMenuOpen] = useState(false);
+  const [optionsModalOpen, setOptionsModalOpen] = useState(false);
+  const [mobileChatModalOpen, setMobileChatModalOpen] = useState(false);
   const engineRef = useRef<ChessEngineService | null>(null);
 
   // Saved Games & Review state
@@ -322,7 +328,9 @@ export const PlayPage: React.FC = () => {
     [loadSavedGames, setProgress]
   );
 
-  const modalOpen = Boolean(pendingPromotion || confirmModal || computerSetupOpen || reviewGame);
+  const modalOpen = Boolean(
+    pendingPromotion || confirmModal || computerSetupOpen || reviewGame || optionsModalOpen
+  );
 
   const { clock, resetClock, restoreClock, recordMove, setPaused } = useChessClock(timeControlId, {
     pauseOnHidden: activeTab === 'local',
@@ -897,13 +905,19 @@ export const PlayPage: React.FC = () => {
     executeLocalOrComputerMove(from, to, piece);
   };
 
-  const handleUndoLocal = () => {
-    if (activeTab !== 'local' || moves.length === 0 || gameOverResult) return;
-    const nextMoves = moves.slice(0, -1);
-    const prevFen = nextMoves.length > 0 ? nextMoves[nextMoves.length - 1].fenAfter : new Chess().fen();
-    setMoves(nextMoves);
-    setFen(prevFen);
-    const last = nextMoves[nextMoves.length - 1];
+  const handleUndoMove = () => {
+    if ((activeTab === 'computer' || activeTab === 'coach') && computerThinking) return;
+    if (activeTab === 'hub') return;
+    const outcome = computeUndoTransition(
+      moves,
+      activeTab,
+      activeTab === 'computer' || activeTab === 'coach' ? computerColor : 'w',
+      Boolean(gameOverResult)
+    );
+    if (!outcome.canUndo) return;
+    setMoves(outcome.nextMoves);
+    setFen(outcome.nextFen);
+    const last = outcome.nextMoves[outcome.nextMoves.length - 1];
     setLastMove(last ? { from: last.from as Square, to: last.to as Square } : null);
     setViewPly(null);
     setHintText(null);
@@ -1274,7 +1288,7 @@ export const PlayPage: React.FC = () => {
   const topColor: PlayerColor = boardOrientation === 'w' ? 'b' : 'w';
   const bottomColor: PlayerColor = boardOrientation;
 
-  const renderPlayerCard = (color: PlayerColor) => {
+  const renderCompactPlayerBar = (color: PlayerColor) => {
     const label = color === 'w' ? whiteLabel : blackLabel;
     const isTurn = !isCurrentGameOver && boardStatus.turn === color;
     const ms =
@@ -1285,25 +1299,21 @@ export const PlayPage: React.FC = () => {
         : color === 'w'
         ? activeClock.whiteMs
         : activeClock.blackMs;
-    const clockTicking =
-      activeTab === 'online'
-        ? Boolean(onlineGame && onlineGame.status === 'active' && onlineGame.moves.length >= 1)
-        : activeClock.running;
     const captured = color === 'w' ? material.capturedByWhite : material.capturedByBlack;
     const adv = color === 'w' ? material.advantageWhite : -material.advantageWhite;
 
     return (
       <div
         data-testid={`player-card-${color}`}
-        className={`flex items-center justify-between gap-3 px-3.5 py-2 rounded-xl border transition-colors ${
+        className={`w-full h-11 shrink-0 flex items-center justify-between gap-2.5 px-3 rounded-xl border transition-colors ${
           isTurn
-            ? 'border-emerald-500/60 bg-emerald-500/10'
-            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B]'
+            ? 'border-[#81B64C]/70 bg-[#81B64C]/10 dark:bg-[#81B64C]/12'
+            : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18]'
         }`}
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
           <div
-            className={`w-8 h-8 rounded-lg flex items-center justify-center border font-bold text-xs shrink-0 ${
+            className={`w-7 h-7 rounded-lg flex items-center justify-center border font-extrabold text-[11px] shrink-0 ${
               color === 'w'
                 ? 'bg-slate-100 text-slate-900 border-slate-300'
                 : 'bg-slate-900 text-slate-100 border-slate-700'
@@ -1311,34 +1321,37 @@ export const PlayPage: React.FC = () => {
           >
             {color === 'w' ? 'W' : 'B'}
           </div>
-          <div className="min-w-0">
-            <div className="text-sm font-bold truncate flex items-center gap-2">
-              <span>{label}</span>
-              {isTurn && (
-                <span className="text-[11px] font-semibold text-emerald-500">
-                  {clockTicking ? t.play.clockRunning : ''}
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-1 h-4">
-              {captured.slice(0, 10).map((piece, idx) => (
-                <span key={idx} className="w-3.5 h-3.5 inline-block">
-                  <ChessPieceSvg type={piece} color={color === 'w' ? 'b' : 'w'} />
-                </span>
-              ))}
-              {adv > 0 && (
-                <span className="text-[11px] font-mono font-bold text-amber-400 ml-1">+{adv}</span>
-              )}
-            </div>
+          <div className="min-w-0 flex items-center gap-2">
+            <span className="text-xs font-extrabold truncate text-slate-900 dark:text-white">
+              {label}
+            </span>
+            {captured.length > 0 && (
+              <div className="hidden xs:flex sm:flex items-center gap-0.5">
+                {captured.slice(0, 7).map((piece, idx) => (
+                  <span key={idx} className="w-3 h-3 inline-block">
+                    <ChessPieceSvg
+                      type={piece}
+                      color={color === 'w' ? 'b' : 'w'}
+                      theme={settings.pieceTheme}
+                    />
+                  </span>
+                ))}
+              </div>
+            )}
+            {adv > 0 && (
+              <span className="text-[11px] font-mono font-bold text-[#5C8B2F] dark:text-[#9CE05A] tabular-nums">
+                +{adv}
+              </span>
+            )}
           </div>
         </div>
 
         <div
           data-testid={`clock-${color}`}
-          className={`px-3 py-1.5 rounded-lg font-mono font-bold text-sm tabular-nums ${
+          className={`px-2.5 py-1 rounded-lg font-mono font-bold text-xs tabular-nums shrink-0 border ${
             isTurn
-              ? 'bg-slate-900 text-emerald-400 border border-emerald-500/40'
-              : 'bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300'
+              ? 'bg-[#81B64C]/20 border-[#81B64C]/60 text-[#3F651C] dark:text-[#9CE05A]'
+              : 'bg-slate-100 dark:bg-[#2B2926] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#C5C2BC]'
           }`}
         >
           {formatClockMs(ms)}
@@ -1636,6 +1649,125 @@ export const PlayPage: React.FC = () => {
     (activeTab === 'online' && Boolean(onlineGame)) ||
     (activeTab === 'saved' && Boolean(replayGame));
 
+  useEffect(() => {
+    setImmersivePlayActive(showBoardWorkspace);
+    return () => setImmersivePlayActive(false);
+  }, [showBoardWorkspace, setImmersivePlayActive]);
+
+  const activeDialogueMode = activeTab === 'hub' ? 'local' : activeTab;
+
+  const opponentCustomName =
+    activeTab === 'lan'
+      ? lanHook.state.remoteName
+      : activeTab === 'online' && onlineGame
+      ? topColor === 'w'
+        ? onlineGame.whiteName
+        : onlineGame.blackName
+      : activeTab === 'saved' && replayGame
+      ? replayGame.blackName
+      : activeTab === 'local'
+      ? topColor === 'w'
+        ? t.play.player1
+        : t.play.player2
+      : undefined;
+
+  const opponentCustomRating =
+    activeTab === 'online' && onlineGame
+      ? topColor === 'w'
+        ? onlineGame.whiteRating
+        : onlineGame.blackRating
+      : undefined;
+
+  const opponentPersona = useMemo(
+    () =>
+      getOpponentPersona(
+        activeDialogueMode,
+        computerDifficulty,
+        opponentCustomName,
+        opponentCustomRating
+      ),
+    [activeDialogueMode, computerDifficulty, opponentCustomName, opponentCustomRating]
+  );
+
+  const activeOutcomeResult =
+    gameOverResult?.result ??
+    onlineGameOver?.result ??
+    lanGameOver?.result ??
+    (activeTab === 'saved' && replayGame ? replayGame.result : boardStatus.result);
+
+  const activeOutcomeReason =
+    gameOverResult?.reason ??
+    onlineGameOver?.reason ??
+    lanGameOver?.reason ??
+    (activeTab === 'saved' && replayGame ? replayGame.reason : boardStatus.reason);
+
+  const opponentDialogueText = useMemo(
+    () =>
+      buildOpponentDialogue({
+        mode: activeDialogueMode,
+        difficulty: computerDifficulty,
+        language,
+        moves: activeMoves,
+        turn: boardStatus.turn,
+        humanColor:
+          activeTab === 'computer' || activeTab === 'coach'
+            ? computerColor
+            : activeTab === 'lan'
+            ? lanHook.state.localColor
+            : activeTab === 'online' && onlineMyColor
+            ? onlineMyColor
+            : bottomColor,
+        inCheck: boardStatus.inCheck,
+        isGameOver: isCurrentGameOver,
+        result: activeOutcomeResult,
+        reason: activeOutcomeReason ?? undefined,
+        isThinking: (activeTab === 'computer' || activeTab === 'coach') && computerThinking,
+        hintMessage: hintText,
+        opponentDisconnected: activeTab === 'lan' && lanHook.state.opponentDisconnected,
+        personaName: language === 'bn' ? opponentPersona.nameBn : opponentPersona.nameEn,
+      }),
+    [
+      activeDialogueMode,
+      computerDifficulty,
+      language,
+      activeMoves,
+      boardStatus.turn,
+      boardStatus.inCheck,
+      activeTab,
+      computerColor,
+      lanHook.state.localColor,
+      lanHook.state.opponentDisconnected,
+      onlineMyColor,
+      bottomColor,
+      isCurrentGameOver,
+      activeOutcomeResult,
+      activeOutcomeReason,
+      computerThinking,
+      hintText,
+      opponentPersona.nameBn,
+      opponentPersona.nameEn,
+    ]
+  );
+
+  const undoTransition = useMemo(
+    () =>
+      computeUndoTransition(
+        moves,
+        activeDialogueMode,
+        activeTab === 'computer' || activeTab === 'coach' ? computerColor : 'w',
+        isCurrentGameOver
+      ),
+    [moves, activeDialogueMode, activeTab, computerColor, isCurrentGameOver]
+  );
+
+  const canAbortCurrentMatch =
+    (activeTab === 'online' &&
+      Boolean(onlineGame) &&
+      canAbortOnlineGame(onlineGame!, playerIdentity.id)) ||
+    (activeTab === 'lan' &&
+      lanHook.state.moves.length <= 2 &&
+      lanHook.state.status === 'playing');
+
   const currentClockSummary = customClock
     ? formatCustomClockLabel(customClock, language)
     : language === 'bn'
@@ -1643,9 +1775,15 @@ export const PlayPage: React.FC = () => {
     : TIME_CONTROLS[timeControlId].labelEn;
 
   return (
-    <div className="space-y-3.5">
-      {/* Mode Navigation Toolbar (when inside a game view) */}
-      {activeTab !== 'hub' && (
+    <div
+      className={
+        showBoardWorkspace
+          ? 'flex-1 min-h-0 h-full flex flex-col overflow-hidden gap-2'
+          : 'space-y-3.5'
+      }
+    >
+      {/* Mode Navigation Toolbar (shown in lobby / LAN setup / saved list, hidden during active board lock) */}
+      {activeTab !== 'hub' && !showBoardWorkspace && (
         <div className="flex flex-nowrap sm:flex-wrap overflow-x-auto items-center justify-between gap-2 p-1.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B]">
           <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5">
             <button
@@ -1774,280 +1912,221 @@ export const PlayPage: React.FC = () => {
         />
       )}
 
-      {/* Active Board & Control Panel Workspace */}
+      {/* Active Board & Locked Viewport Workspace */}
       {showBoardWorkspace && (
         <div
+          data-testid="active-game-workspace"
           data-last-sound-event={lastSoundEvent ?? ''}
-          className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start"
+          className="flex-1 min-h-0 h-full overflow-hidden grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch"
         >
-          {/* 3D Wooden Tabletop Arena Column */}
-          <div className="xl:col-span-7 flex flex-col items-center gap-2">
-            <div className="w-full max-w-[620px] space-y-2">
-              {renderPlayerCard(topColor)}
+          {/* Main Locked Game Stage (Horizontal Move Bar -> Opponent Box -> Centered Board -> Bottom 4 Actions) */}
+          <div className="lg:col-span-7 h-full min-h-0 flex flex-col justify-between gap-2 max-w-[560px] w-full mx-auto overflow-hidden">
+            {/* 1. Top Horizontal Scrollable Move Notation Bar */}
+            <HorizontalMoveBar
+              moves={activeMoves}
+              viewPly={viewPly}
+              onSelectPly={setViewPly}
+              onBackToHub={() => {
+                setReplayGame(null);
+                setActiveTab('hub');
+                setSearchParams({ tc: timeControlId }, { replace: true });
+              }}
+              onOpenMobileChat={
+                activeTab !== 'saved' ? () => setMobileChatModalOpen(true) : undefined
+              }
+              unreadOrNetworkLabel={
+                activeTab === 'online' || activeTab === 'lan'
+                  ? language === 'bn'
+                    ? 'লাইভ'
+                    : 'Live'
+                  : undefined
+              }
+            />
 
-              {/* Rustic Plank Wooden Tabletop Stage */}
+            {/* 2. Opponent Profile & Dynamic Speech / Dialogue Box */}
+            <OpponentDialogueCard
+              persona={opponentPersona}
+              dialogueText={opponentDialogueText}
+              opponentColor={topColor}
+              clockMs={
+                activeTab === 'online' && onlineGame && liveOnlineClocks
+                  ? topColor === 'w'
+                    ? liveOnlineClocks.whiteMs
+                    : liveOnlineClocks.blackMs
+                  : topColor === 'w'
+                  ? activeClock.whiteMs
+                  : activeClock.blackMs
+              }
+              isTurn={!isCurrentGameOver && boardStatus.turn === topColor}
+              isThinking={(activeTab === 'computer' || activeTab === 'coach') && computerThinking}
+              capturedPieces={
+                topColor === 'w' ? material.capturedByWhite : material.capturedByBlack
+              }
+              materialAdvantage={
+                topColor === 'w' ? material.advantageWhite : -material.advantageWhite
+              }
+              pieceTheme={settings.pieceTheme}
+            />
+
+            {/* 3. Centered 8x8 Chessboard + Compact Player Strip */}
+            <div
+              className="flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-2 relative overflow-hidden"
+              style={{ containerType: 'size' }}
+            >
+              <FloatingBoardReactions bursts={floatingBursts} />
               <div
-                data-testid="tabletop-arena"
-                className="relative w-full rounded-xl overflow-hidden border border-[#5C3A21]/75 shadow-[0_24px_56px_rgba(0,0,0,0.72)] cb-tabletop-fallback"
+                data-testid="active-board-frame"
+                style={{ width: 'min(100cqw, calc(100cqh - 54px), 540px)' }}
+                className="aspect-square shrink-0"
               >
-                <img
-                  src={woodenTabletopBg}
-                  alt=""
-                  aria-hidden="true"
-                  className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+                <ArenaChessBoard
+                  fen={activeFen}
+                  orientation={boardOrientation}
+                  boardTheme={settings.boardTheme}
+                  pieceTheme={settings.pieceTheme}
+                  showCoordinates={settings.showCoordinates}
+                  showLegalDots={settings.showLegalDots}
+                  perspective3d={false}
+                  containerClassName="max-w-none"
+                  lastMove={activeLastMove}
+                  hintSquares={hintSquares}
+                  interactive={boardInteractive}
+                  allowedColor={allowedColor}
+                  onMoveAttempt={(f, tSq) => void handleBoardMoveAttempt(f, tSq)}
                 />
-                <div
-                  aria-hidden="true"
-                  className="absolute inset-0 bg-[radial-gradient(circle_at_50%_46%,rgba(24,12,5,0.04)_20%,rgba(6,3,1,0.76)_100%)] pointer-events-none"
-                />
-
-                {/* Top-Left Vertical Icon Stack: Menu, Reset, Sound */}
-                <div className="absolute top-2.5 left-2.5 sm:top-3.5 sm:left-3.5 z-20 flex flex-col gap-1.5 sm:gap-2">
-                  <button
-                    type="button"
-                    data-testid="overlay-menu-btn"
-                    aria-expanded={tabletopMenuOpen}
-                    aria-label={language === 'bn' ? 'মেনু' : 'Board Menu'}
-                    title={language === 'bn' ? 'মেনু' : 'Board Menu'}
-                    onClick={() => setTabletopMenuOpen((v) => !v)}
-                    className={`w-8 h-8 sm:w-10 sm:h-10 rounded-md backdrop-blur-sm border flex items-center justify-center transition-colors shadow-lg ${
-                      tabletopMenuOpen
-                        ? 'bg-amber-500/30 border-amber-400/60 text-amber-200'
-                        : 'bg-black/58 hover:bg-black/78 border-white/10 text-white'
-                    }`}
-                  >
-                    <Menu className="w-4 h-4 sm:w-5 sm:h-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="overlay-reset-btn"
-                    aria-label={language === 'bn' ? 'পুনরায় শুরু করুন' : 'Reset Game'}
-                    title={language === 'bn' ? 'পুনরায় শুরু করুন' : 'Reset Game'}
-                    onClick={() => {
-                      if (activeTab === 'saved' && replayGame) {
-                        setViewPly(0);
-                      } else if (
-                        activeTab === 'local' ||
-                        activeTab === 'computer' ||
-                        activeTab === 'coach'
-                      ) {
-                        startFreshGame();
-                      }
-                    }}
-                    disabled={activeTab === 'lan' || activeTab === 'online'}
-                    className="w-8 h-8 sm:w-10 sm:h-10 rounded-md bg-black/58 hover:bg-black/78 backdrop-blur-sm border border-white/10 text-white flex items-center justify-center transition-colors shadow-lg disabled:opacity-40"
-                  >
-                    <RotateCcw className="w-4 h-4 sm:w-5 sm:h-5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    data-testid="sound-toggle-btn"
-                    aria-pressed={settings.soundEnabled}
-                    aria-label={
-                      settings.soundEnabled
-                        ? language === 'bn'
-                          ? 'শব্দ বন্ধ করুন'
-                          : 'Mute chess sounds'
-                        : language === 'bn'
-                        ? 'শব্দ চালু করুন'
-                        : 'Unmute chess sounds'
-                    }
-                    title={
-                      settings.soundEnabled
-                        ? language === 'bn'
-                          ? 'শব্দ চালু'
-                          : 'Sound On'
-                        : language === 'bn'
-                        ? 'মিউট'
-                        : 'Muted'
-                    }
-                    onClick={() => updateSettings({ soundEnabled: !settings.soundEnabled })}
-                    className={`w-8 h-8 sm:w-10 sm:h-10 rounded-md backdrop-blur-sm border flex items-center justify-center transition-colors shadow-lg ${
-                      settings.soundEnabled
-                        ? 'bg-black/58 hover:bg-black/78 border-emerald-400/40 text-emerald-300'
-                        : 'bg-black/58 hover:bg-black/78 border-white/10 text-slate-400'
-                    }`}
-                  >
-                    {settings.soundEnabled ? (
-                      <Volume2 className="w-4 h-4 sm:w-5 sm:h-5" />
-                    ) : (
-                      <VolumeX className="w-4 h-4 sm:w-5 sm:h-5" />
-                    )}
-                  </button>
-                </div>
-
-                {/* Top-Right Vertical Icon Stack: Undo, Profile, Hint */}
-                <div className="absolute top-2.5 right-2.5 sm:top-3.5 sm:right-3.5 z-20 flex flex-col gap-1.5 sm:gap-2">
-                  <button
-                    type="button"
-                    data-testid="overlay-undo-btn"
-                    aria-label={t.play.undoMove}
-                    title={t.play.undoMove}
-                    onClick={handleUndoLocal}
-                    disabled={activeTab !== 'local' || moves.length === 0 || Boolean(gameOverResult)}
-                    className="w-8 h-8 sm:w-10 sm:h-10 rounded-md bg-black/58 hover:bg-black/78 backdrop-blur-sm border border-white/10 text-white flex items-center justify-center transition-colors shadow-lg disabled:opacity-35"
-                  >
-                    <Undo2 className="w-4 h-4 sm:w-5 sm:h-5" />
-                  </button>
-
-                  <Link
-                    to="/account"
-                    data-testid="overlay-profile-btn"
-                    aria-label={language === 'bn' ? 'প্রোফাইল ও আপগ্রেড' : 'Profile & Upgrade'}
-                    title={language === 'bn' ? 'প্রোফাইল ও আপগ্রেড' : 'Profile & Upgrade'}
-                    className="w-8 h-8 sm:w-10 sm:h-10 rounded-md bg-black/58 hover:bg-black/78 backdrop-blur-sm border border-white/10 text-white flex items-center justify-center transition-colors shadow-lg"
-                  >
-                    <User className="w-4 h-4 sm:w-5 sm:h-5" />
-                  </Link>
-
-                  <button
-                    type="button"
-                    data-testid="overlay-hint-btn"
-                    aria-label={language === 'bn' ? 'চাল ইঙ্গিত' : 'Move Hint'}
-                    title={language === 'bn' ? 'চাল ইঙ্গিত' : 'Move Hint'}
-                    onClick={handleTabletopHint}
-                    disabled={!boardInteractive || isCurrentGameOver}
-                    className="w-8 h-8 sm:w-10 sm:h-10 rounded-md bg-black/58 hover:bg-black/78 backdrop-blur-sm border border-white/10 text-white hover:text-amber-300 flex items-center justify-center transition-colors shadow-lg disabled:opacity-35"
-                  >
-                    <Lightbulb className="w-4 h-4 sm:w-5 sm:h-5" />
-                  </button>
-                </div>
-
-                {/* Compact Tabletop Menu Popover (floating, no layout shift) */}
-                {tabletopMenuOpen && (
-                  <div
-                    data-testid="tabletop-menu-popover"
-                    className="absolute top-3 left-13 sm:left-16 z-30 p-2.5 rounded-xl bg-black/84 backdrop-blur-md border border-white/15 shadow-2xl flex flex-wrap items-center gap-2 text-xs text-slate-200"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
-                      className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 font-semibold whitespace-nowrap"
-                    >
-                      {t.play.flipBoard}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateSettings({ showCoordinates: !settings.showCoordinates })
-                      }
-                      className={`px-2.5 py-1 rounded-lg font-semibold whitespace-nowrap ${
-                        settings.showCoordinates
-                          ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
-                          : 'bg-white/10 text-slate-300'
-                      }`}
-                    >
-                      {t.play.coordinates}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => updateSettings({ showLegalDots: !settings.showLegalDots })}
-                      className={`px-2.5 py-1 rounded-lg font-semibold whitespace-nowrap ${
-                        settings.showLegalDots
-                          ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-400/40'
-                          : 'bg-white/10 text-slate-300'
-                      }`}
-                    >
-                      {t.play.legalDots}
-                    </button>
-                  </div>
-                )}
-
-                {/* Compact Tabletop Hint Pill */}
-                {hintText && (
-                  <div className="absolute top-2.5 sm:top-3 inset-x-12 z-20 flex justify-center pointer-events-none">
-                    <div
-                      data-testid="tabletop-hint-banner"
-                      className="pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/80 border border-amber-400/45 text-amber-200 text-[11px] font-semibold backdrop-blur-md shadow-lg"
-                    >
-                      <Lightbulb className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                      <span>{hintText}</span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Floating Emoji Reactions Above the Board */}
-                <FloatingBoardReactions bursts={floatingBursts} />
-
-                {/* 3D Natural Wood Chessboard Centered on Plank Table */}
-                <div className="relative z-10 px-10 sm:px-16 pt-3.5 sm:pt-4.5 pb-5 sm:pb-7 flex justify-center">
-                  <ArenaChessBoard
-                    fen={activeFen}
-                    orientation={boardOrientation}
-                    boardTheme={settings.boardTheme}
-                    pieceTheme={settings.pieceTheme}
-                    showCoordinates={settings.showCoordinates}
-                    showLegalDots={settings.showLegalDots}
-                    perspective3d={true}
-                    lastMove={activeLastMove}
-                    hintSquares={hintSquares}
-                    frontPanel={{
-                      leftText: formatBoardLevelLabel(activeTab, computerDifficulty, language),
-                      rightText: formatBoardTurnLabel({
-                        moveCount: activeMoves.length,
-                        turn: boardStatus.turn,
-                        isGameOver: isCurrentGameOver,
-                        result:
-                          gameOverResult?.result ??
-                          (activeTab === 'online' && onlineGame && onlineGame.status !== 'active'
-                            ? onlineGame.result
-                            : activeTab === 'saved' && replayGame
-                            ? replayGame.result
-                            : boardStatus.result),
-                        language,
-                      }),
-                    }}
-                    interactive={boardInteractive}
-                    allowedColor={allowedColor}
-                    onMoveAttempt={(f, tSq) => void handleBoardMoveAttempt(f, tSq)}
-                  />
-                </div>
               </div>
 
-              {renderPlayerCard(bottomColor)}
+              <div
+                style={{ width: 'min(100cqw, calc(100cqh - 54px), 540px)' }}
+                className="shrink-0"
+              >
+                {renderCompactPlayerBar(bottomColor)}
+              </div>
+            </div>
 
-              {/* Collapsible In-Game Chat & Quick Emoji Reactions */}
-              {activeTab !== 'saved' && (
-                <MatchChatPanel
-                  messages={activeChatMessages}
-                  currentUserId={chatSenderId}
-                  isLiveNetworked={activeTab === 'online' || activeTab === 'lan'}
-                  networkLabel={
-                    activeTab === 'online'
-                      ? language === 'bn'
-                        ? 'অনলাইন লাইভ'
-                        : 'Online Live'
-                      : activeTab === 'lan'
-                      ? language === 'bn'
-                        ? 'P2P লাইভ'
-                        : 'P2P Live'
-                      : undefined
+            {/* 4. Bottom 4-Button Action Toolbar: Options, Resign/Abort, Hint, Undo */}
+            <div
+              data-testid="bottom-action-toolbar"
+              className="shrink-0 grid grid-cols-4 gap-2 pb-0.5"
+            >
+              <button
+                type="button"
+                data-testid="bottom-options-btn"
+                onClick={() => setOptionsModalOpen(true)}
+                className="min-h-[52px] px-2 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] hover:bg-slate-100 dark:hover:bg-[#262421] text-slate-700 dark:text-[#ECEAE4] flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors"
+              >
+                <Menu className="w-4 h-4 shrink-0" />
+                <span className="truncate max-w-full">
+                  {language === 'bn' ? 'অপশন' : 'Options'}
+                </span>
+              </button>
+
+              {isCurrentGameOver ? (
+                <button
+                  type="button"
+                  data-testid="bottom-resign-btn"
+                  disabled={
+                    (activeTab === 'online' && onlineGame?.rematchFrom === onlineMyColor) ||
+                    (activeTab === 'lan' && lanHook.state.outgoingRematch)
                   }
-                  defaultExpanded={true}
-                  onSendMessage={handleSendChatMessage}
-                  onSendReaction={handleSendReaction}
-                />
+                  onClick={() => {
+                    if (activeTab === 'online') void handleOnlineRematch();
+                    else if (activeTab === 'lan') {
+                      if (lanHook.state.incomingRematch) lanHook.respondRematchLan(true);
+                      else lanHook.requestRematchLan();
+                    } else if (activeTab === 'saved' && replayGame) {
+                      setViewPly(0);
+                    } else {
+                      startFreshGame();
+                    }
+                  }}
+                  className="min-h-[52px] px-2 py-1.5 rounded-xl border border-[#81B64C]/60 bg-[#81B64C]/18 hover:bg-[#81B64C]/28 text-[#3F651C] dark:text-[#9CE05A] flex flex-col items-center justify-center gap-1 text-[11px] font-extrabold transition-colors disabled:opacity-45"
+                >
+                  <RotateCcw className="w-4 h-4 shrink-0" />
+                  <span className="truncate max-w-full">
+                    {activeTab === 'saved'
+                      ? language === 'bn'
+                        ? 'শুরুতে'
+                        : 'Restart'
+                      : activeTab === 'online' || activeTab === 'lan'
+                      ? language === 'bn'
+                        ? 'রিম্যাচ'
+                        : 'Rematch'
+                      : language === 'bn'
+                      ? 'নতুন খেলা'
+                      : 'New Game'}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="bottom-resign-btn"
+                  disabled={activeTab === 'saved'}
+                  onClick={() => {
+                    if (activeTab === 'online' && canAbortCurrentMatch) {
+                      void handleOnlineAbort();
+                    } else if (activeTab === 'lan' && canAbortCurrentMatch) {
+                      lanHook.abortLan();
+                    } else {
+                      setConfirmModal('resign');
+                    }
+                  }}
+                  className="min-h-[52px] px-2 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] hover:border-rose-500/50 hover:bg-rose-500/10 text-slate-700 dark:text-[#ECEAE4] hover:text-rose-400 flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors disabled:opacity-35"
+                >
+                  <Flag className="w-4 h-4 shrink-0" />
+                  <span className="truncate max-w-full">
+                    {canAbortCurrentMatch ? t.play.abortGame : t.play.resign}
+                  </span>
+                </button>
               )}
+
+              <button
+                type="button"
+                data-testid="bottom-hint-btn"
+                onClick={handleTabletopHint}
+                disabled={!boardInteractive || isCurrentGameOver}
+                className="min-h-[52px] px-2 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] hover:border-amber-400/50 hover:bg-amber-500/10 text-slate-700 dark:text-[#ECEAE4] hover:text-amber-300 flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors disabled:opacity-35"
+              >
+                <Lightbulb className="w-4 h-4 shrink-0 text-amber-400" />
+                <span className="truncate max-w-full">
+                  {language === 'bn' ? 'ইঙ্গিত' : 'Hint'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="bottom-undo-btn"
+                onClick={handleUndoMove}
+                disabled={!undoTransition.canUndo || computerThinking}
+                className="min-h-[52px] px-2 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] hover:bg-slate-100 dark:hover:bg-[#262421] text-slate-700 dark:text-[#ECEAE4] flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors disabled:opacity-35"
+              >
+                <Undo2 className="w-4 h-4 shrink-0" />
+                <span className="truncate max-w-full">
+                  {language === 'bn' ? 'ফেরত' : 'Undo'}
+                </span>
+              </button>
             </div>
           </div>
 
-          {/* Right Panel: Status, Move History Sidebar, Controls */}
-          <div className="xl:col-span-5 space-y-4">
-            {/* Status & Board Texture Switcher */}
-            <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B] space-y-3">
+          {/* Desktop Right Companion Column: Live Status, Alerts, Move History & Match Chat */}
+          <div className="hidden lg:flex lg:col-span-5 h-full min-h-0 flex-col gap-3 overflow-hidden">
+            <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] space-y-2.5 shrink-0">
               <div className="flex items-center justify-between gap-2">
                 <div
                   data-testid="game-status-text"
                   role="status"
                   className="text-sm font-bold flex items-center gap-2 min-w-0"
                 >
-                  {computerThinking && <Loader2 className="w-4 h-4 text-emerald-500 animate-spin shrink-0" />}
+                  {computerThinking && (
+                    <Loader2 className="w-4 h-4 text-[#81B64C] animate-spin shrink-0" />
+                  )}
                   <span className="truncate">{getStatusText()}</span>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  <span className="text-[11px] font-semibold text-slate-400 tabular-nums">
+                    {currentClockSummary}
+                  </span>
                   {activeTab === 'saved' && replayGame && (
                     <button
                       type="button"
@@ -2055,7 +2134,7 @@ export const PlayPage: React.FC = () => {
                         setReplayGame(null);
                         setViewPly(null);
                       }}
-                      className="text-xs font-bold text-emerald-500 hover:underline whitespace-nowrap"
+                      className="text-xs font-bold text-[#81B64C] hover:underline whitespace-nowrap"
                     >
                       {language === 'bn' ? 'তালিকায় ফিরুন' : 'Back to List'}
                     </button>
@@ -2066,73 +2145,18 @@ export const PlayPage: React.FC = () => {
               {activeTab === 'lan' && (() => {
                 const meta = getLanConnectionStateMeta(lanHook.state.connectionState);
                 return (
-                  <div className="text-[11px] font-semibold text-emerald-400">
+                  <div className="text-[11px] font-semibold text-[#81B64C]">
                     {language === 'bn' ? meta.bn : meta.en} ({lanHook.state.connectionState})
                   </div>
                 );
               })()}
-
-              {/* Board Surface Theme Quick Selector */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-slate-800/80">
-                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                  {language === 'bn' ? 'বোর্ড স্টাইল:' : 'Board:'}
-                </span>
-                <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 dark:bg-[#0B1220] border border-slate-200 dark:border-slate-800">
-                  {(
-                    [
-                      { id: 'classic', bn: 'কাঠ', en: 'Wood' },
-                      { id: 'emerald', bn: 'এমেরাল্ড', en: 'Emerald' },
-                      { id: 'midnight', bn: 'মেটাল', en: 'Steel' },
-                    ] as const
-                  ).map((bt) => (
-                    <button
-                      key={bt.id}
-                      type="button"
-                      data-testid={`board-theme-${bt.id}`}
-                      onClick={() => updateSettings({ boardTheme: bt.id })}
-                      className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                        settings.boardTheme === bt.id
-                          ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                      }`}
-                    >
-                      {language === 'bn' ? bt.bn : bt.en}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Time control selector for new Local / Computer / Coach matches */}
-              {(activeTab === 'local' || activeTab === 'computer' || activeTab === 'coach') && (
-                <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                  {Object.values(TIME_CONTROLS).map((tc) => (
-                    <button
-                      key={tc.id}
-                      type="button"
-                      onClick={() => startFreshGame(tc.id, activeTab, null)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold border whitespace-nowrap ${
-                        !customClock && timeControlId === tc.id
-                          ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-500'
-                          : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400'
-                      }`}
-                    >
-                      {language === 'bn' ? tc.labelBn : tc.labelEn}
-                    </button>
-                  ))}
-                  {customClock && (
-                    <span className="px-2.5 py-1 rounded-lg text-xs font-bold border border-emerald-500/50 bg-emerald-500/20 text-emerald-500 tabular-nums">
-                      {formatCustomClockLabel(customClock, language)}
-                    </span>
-                  )}
-                </div>
-              )}
 
               {/* Incoming LAN / Online Draw Offer */}
               {((activeTab === 'lan' && lanHook.state.incomingDrawOffer) ||
                 (activeTab === 'online' &&
                   onlineGame?.drawOfferFrom &&
                   onlineGame.drawOfferFrom !== onlineMyColor)) && (
-                <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-between gap-2 text-xs">
+                <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-between gap-2 text-xs">
                   <span>
                     {language === 'bn' ? 'প্রতিপক্ষ ড্র প্রস্তাব দিয়েছে' : 'Opponent offered a draw'}
                   </span>
@@ -2164,7 +2188,7 @@ export const PlayPage: React.FC = () => {
                             );
                         }
                       }}
-                      className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-bold"
+                      className="px-2.5 py-1 rounded-lg bg-[#81B64C] text-slate-950 font-bold"
                     >
                       {language === 'bn' ? 'গ্রহণ' : 'Accept'}
                     </button>
@@ -2228,7 +2252,7 @@ export const PlayPage: React.FC = () => {
                 onlineGame.status !== 'active' &&
                 onlineGame.rematchFrom &&
                 onlineGame.rematchFrom !== onlineMyColor && (
-                  <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-between gap-2 text-xs">
+                  <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-emerald-300">
                       {language === 'bn'
                         ? 'প্রতিপক্ষ রিম্যাচ খেলতে চায়!'
@@ -2237,7 +2261,7 @@ export const PlayPage: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void handleOnlineRematch()}
-                      className="px-3 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold"
+                      className="px-3 py-1 rounded-lg bg-[#81B64C] text-slate-950 font-bold"
                     >
                       {language === 'bn' ? 'রিম্যাচ গ্রহণ' : 'Accept Rematch'}
                     </button>
@@ -2245,7 +2269,7 @@ export const PlayPage: React.FC = () => {
                 )}
 
               {activeTab === 'lan' && lanHook.state.opponentDisconnected && (
-                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-between gap-2 text-xs text-rose-300">
+                <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-between gap-2 text-xs text-rose-300">
                   <span>
                     {language === 'bn'
                       ? 'প্রতিপক্ষ বিচ্ছিন্ন—খেলা সাময়িক বিরতিতে আছে।'
@@ -2260,298 +2284,134 @@ export const PlayPage: React.FC = () => {
                   </button>
                 </div>
               )}
-            </div>
 
-            {/* Live AI Tactical Coach Panel in Coach Mode */}
-            {activeTab === 'coach' && (
-              <LiveCoachTacticalPanel
-                fen={activeFen}
-                moves={activeMoves}
-                playerColor={computerColor}
-                isGameOver={isCurrentGameOver}
-                onRequestHint={() => void requestComputerHint()}
-                onOpenFullReview={
-                  lastCompletedSummary
-                    ? () => handleOpenReview(lastCompletedSummary)
-                    : undefined
-                }
-              />
-            )}
-
-            {/* Professional Algebraic Move History Sidebar */}
-            <MoveHistorySidebar
-              moves={activeMoves}
-              viewPly={viewPly}
-              onSelectPly={setViewPly}
-              currentTurn={boardStatus.turn}
-              inCheck={boardStatus.inCheck}
-              isGameOver={isCurrentGameOver}
-              isReplayMode={activeTab === 'saved' && Boolean(replayGame)}
-              whiteName={whiteLabel}
-              blackName={blackLabel}
-              result={
-                gameOverResult?.result ??
-                (activeTab === 'online' && onlineGame && onlineGame.status !== 'active'
-                  ? onlineGame.result
-                  : activeTab === 'saved' && replayGame
-                  ? replayGame.result
-                  : '*')
-              }
-            />
-
-            {/* Action Toolbar */}
-            <div className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B] space-y-3">
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {activeTab === 'local' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => startFreshGame()}
-                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs whitespace-nowrap"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                      <span>{t.play.newGame}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={moves.length === 0 || Boolean(gameOverResult)}
-                      onClick={handleUndoLocal}
-                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold disabled:opacity-40 whitespace-nowrap"
-                    >
-                      <Undo2 className="w-3.5 h-3.5 shrink-0" />
-                      <span>{t.play.undoMove}</span>
-                    </button>
-                  </>
-                )}
-
-                {(activeTab === 'computer' || activeTab === 'coach') && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (activeTab === 'coach') startFreshGame(timeControlId, 'coach');
-                        else setComputerSetupOpen(true);
-                      }}
-                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs whitespace-nowrap"
-                    >
-                      <Cpu className="w-3.5 h-3.5 shrink-0" />
-                      <span>{t.play.newGame}</span>
-                    </button>
-                    {(showMoveHint || activeTab === 'coach') && (
-                      <button
-                        type="button"
-                        onClick={() => void requestComputerHint()}
-                        className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-amber-500/40 text-amber-400 text-xs font-semibold whitespace-nowrap"
-                      >
-                        <HelpCircle className="w-3.5 h-3.5 shrink-0" />
-                        <span>{language === 'bn' ? 'ইঙ্গিত' : 'Hint'}</span>
-                      </button>
-                    )}
-                  </>
-                )}
-
+              {lastCompletedSummary && (
                 <button
                   type="button"
-                  onClick={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
-                  className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold whitespace-nowrap"
+                  onClick={() => handleOpenReview(lastCompletedSummary)}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs"
                 >
-                  <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t.play.flipBoard}</span>
+                  <SearchCheck className="w-4 h-4" />
+                  <span>{t.play.reviewGame}</span>
                 </button>
-
-                {!isCurrentGameOver && activeTab !== 'saved' && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmModal('resign')}
-                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-rose-500/40 text-rose-400 text-xs font-semibold whitespace-nowrap"
-                    >
-                      <Flag className="w-3.5 h-3.5 shrink-0" />
-                      <span>{t.play.resign}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={activeTab === 'online' && onlineGame?.drawOfferFrom === onlineMyColor}
-                      onClick={() => setConfirmModal('draw')}
-                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold disabled:opacity-45 whitespace-nowrap"
-                    >
-                      <Handshake className="w-3.5 h-3.5 shrink-0" />
-                      <span>{t.play.offerDraw}</span>
-                    </button>
-                  </>
-                )}
-
-                {activeTab === 'lan' && lanHook.state.moves.length <= 2 && lanHook.state.status === 'playing' && (
-                  <button
-                    type="button"
-                    onClick={lanHook.abortLan}
-                    className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-slate-600 text-xs font-semibold whitespace-nowrap"
-                  >
-                    {t.play.abortGame}
-                  </button>
-                )}
-
-                {activeTab === 'online' &&
-                  onlineGame &&
-                  canAbortOnlineGame(onlineGame, playerIdentity.id) && (
-                    <button
-                      type="button"
-                      data-testid="online-abort-btn"
-                      onClick={() => void handleOnlineAbort()}
-                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-slate-600 text-xs font-semibold whitespace-nowrap"
-                    >
-                      {t.play.abortGame}
-                    </button>
-                  )}
-
-                {activeTab === 'online' && onlineGame && isCurrentGameOver && (
-                  <>
-                    <button
-                      type="button"
-                      data-testid="online-rematch-btn"
-                      disabled={onlineGame.rematchFrom === onlineMyColor}
-                      onClick={() => void handleOnlineRematch()}
-                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs disabled:opacity-55 whitespace-nowrap"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {onlineGame.rematchFrom === onlineMyColor
-                          ? language === 'bn'
-                            ? 'রিম্যাচ পাঠানো হয়েছে…'
-                            : 'Rematch Sent…'
-                          : onlineGame.rematchFrom
-                          ? language === 'bn'
-                            ? 'রিম্যাচ গ্রহণ'
-                            : 'Accept Rematch'
-                          : language === 'bn'
-                          ? 'রিম্যাচ'
-                          : 'Rematch'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="online-back-lobby-btn"
-                      onClick={handleBackToOnlineLobby}
-                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold whitespace-nowrap"
-                    >
-                      <Globe className="w-3.5 h-3.5 shrink-0" />
-                      <span>{language === 'bn' ? 'অনলাইন লবি' : 'Online Lobby'}</span>
-                    </button>
-                  </>
-                )}
-                {activeTab === 'lan' && isCurrentGameOver && (
-                  <>
-                    <button
-                      type="button"
-                      data-testid="lan-rematch-btn"
-                      disabled={lanHook.state.outgoingRematch}
-                      onClick={() => {
-                        if (lanHook.state.incomingRematch) {
-                          lanHook.respondRematchLan(true);
-                        } else {
-                          lanHook.requestRematchLan();
-                        }
-                      }}
-                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs disabled:opacity-55 whitespace-nowrap"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {lanHook.state.outgoingRematch
-                          ? language === 'bn'
-                            ? 'রিম্যাচ পাঠানো হয়েছে…'
-                            : 'Rematch Sent…'
-                          : lanHook.state.incomingRematch
-                          ? language === 'bn'
-                            ? 'রিম্যাচ গ্রহণ'
-                            : 'Accept Rematch'
-                          : language === 'bn'
-                          ? 'রিম্যাচ'
-                          : 'Rematch'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="lan-back-setup-btn"
-                      onClick={lanHook.leaveLanRoom}
-                      className="inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold whitespace-nowrap"
-                    >
-                      <Wifi className="w-3.5 h-3.5 shrink-0" />
-                      <span>{language === 'bn' ? 'LAN সেটআপ' : 'LAN Setup'}</span>
-                    </button>
-                  </>
-                )}
-              </div>
-
-              {(activeTab === 'computer' || activeTab === 'coach') && (
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  {activeTab === 'coach'
-                    ? language === 'bn'
-                      ? 'কোচ মোডে আপনি নিচে AI ট্যাকটিক্যাল বিশ্লেষণ এবং ইঙ্গিত নিতে পারবেন।'
-                      : 'Coach mode provides live AI tactical review and move hints.'
-                    : language === 'bn'
-                    ? 'কম্পিউটার ম্যাচে চাল ফেরত নেওয়া (Undo) বন্ধ রাখা হয়েছে।'
-                    : 'Undo Move is disabled during Computer training matches.'}
-                  {hintText && <div className="mt-1 text-amber-400 font-semibold">{hintText}</div>}
-                </div>
               )}
-
-              {/* Board Quick Toggles */}
-              <div className="flex flex-wrap items-center gap-4 pt-2 border-t border-slate-200 dark:border-slate-800 text-xs">
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={settings.showCoordinates}
-                    onChange={(e) => updateSettings({ showCoordinates: e.target.checked })}
-                    className="rounded text-emerald-500"
-                  />
-                  <span>{t.play.coordinates}</span>
-                </label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={settings.showLegalDots}
-                    onChange={(e) => updateSettings({ showLegalDots: e.target.checked })}
-                    className="rounded text-emerald-500"
-                  />
-                  <span>{t.play.legalDots}</span>
-                </label>
-              </div>
             </div>
 
-            {/* Game Review Button when finished */}
-            {lastCompletedSummary && (
-              <button
-                type="button"
-                onClick={() => handleOpenReview(lastCompletedSummary)}
-                className="w-full inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm"
-              >
-                <SearchCheck className="w-4 h-4" />
-                <span>{t.play.reviewGame}</span>
-              </button>
+            {activeTab === 'coach' && (
+              <div className="shrink-0">
+                <LiveCoachTacticalPanel
+                  fen={activeFen}
+                  moves={activeMoves}
+                  playerColor={computerColor}
+                  isGameOver={isCurrentGameOver}
+                  onRequestHint={() => void requestComputerHint()}
+                  onOpenFullReview={
+                    lastCompletedSummary
+                      ? () => handleOpenReview(lastCompletedSummary)
+                      : undefined
+                  }
+                />
+              </div>
             )}
 
-            {/* Collapsible How to Play in Bangla */}
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10192B]">
-              <button
-                type="button"
-                aria-expanded={howToOpen}
-                onClick={() => setHowToOpen((v) => !v)}
-                className="w-full flex items-center justify-between px-4 py-3 text-xs font-bold"
-              >
-                <span>{t.play.howToPlayTitle}</span>
-                {howToOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-              </button>
-              {howToOpen && (
-                <ul className="px-4 pb-4 space-y-1.5 text-xs text-slate-600 dark:text-slate-300 list-disc pl-8">
-                  {t.play.howToPlayItems.map((item, i) => (
-                    <li key={i}>{item}</li>
-                  ))}
-                </ul>
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-3 pr-0.5">
+              <MoveHistorySidebar
+                moves={activeMoves}
+                viewPly={viewPly}
+                onSelectPly={setViewPly}
+                currentTurn={boardStatus.turn}
+                inCheck={boardStatus.inCheck}
+                isGameOver={isCurrentGameOver}
+                isReplayMode={activeTab === 'saved' && Boolean(replayGame)}
+                whiteName={whiteLabel}
+                blackName={blackLabel}
+                result={
+                  gameOverResult?.result ??
+                  (activeTab === 'online' && onlineGame && onlineGame.status !== 'active'
+                    ? onlineGame.result
+                    : activeTab === 'saved' && replayGame
+                    ? replayGame.result
+                    : '*')
+                }
+              />
+
+              {activeTab !== 'saved' && (
+                <MatchChatPanel
+                  messages={activeChatMessages}
+                  currentUserId={chatSenderId}
+                  isLiveNetworked={activeTab === 'online' || activeTab === 'lan'}
+                  networkLabel={
+                    activeTab === 'online'
+                      ? language === 'bn'
+                        ? 'অনলাইন লাইভ'
+                        : 'Online Live'
+                      : activeTab === 'lan'
+                      ? language === 'bn'
+                        ? 'P2P লাইভ'
+                        : 'P2P Live'
+                      : undefined
+                  }
+                  defaultExpanded={false}
+                  onSendMessage={handleSendChatMessage}
+                  onSendReaction={handleSendReaction}
+                />
               )}
             </div>
           </div>
         </div>
       )}
+
+      {/* Options Modal (Theme Switcher: Wood, Emerald, Steel + How to Play + Settings) */}
+      <GameOptionsModal
+        open={optionsModalOpen}
+        onClose={() => setOptionsModalOpen(false)}
+        canRestartOrChangeClock={
+          activeTab === 'local' || activeTab === 'computer' || activeTab === 'coach'
+        }
+        timeControlId={timeControlId}
+        onSelectTimeControl={(tc) => startFreshGame(tc, activeTab, null)}
+        onNewGame={() => startFreshGame()}
+        onFlipBoard={() => setOrientation((o) => (o === 'w' ? 'b' : 'w'))}
+        canOfferDraw={
+          !isCurrentGameOver &&
+          activeTab !== 'saved' &&
+          !(activeTab === 'online' && onlineGame?.drawOfferFrom === onlineMyColor)
+        }
+        onOfferDraw={() => setConfirmModal('draw')}
+        onBackToHub={() => {
+          setReplayGame(null);
+          setActiveTab('hub');
+          setSearchParams({ tc: timeControlId }, { replace: true });
+        }}
+      />
+
+      {/* Mobile Chat & Reactions Modal */}
+      <Modal
+        open={mobileChatModalOpen}
+        onClose={() => setMobileChatModalOpen(false)}
+        title={language === 'bn' ? 'ম্যাচ চ্যাট ও রিঅ্যাকশন' : 'Match Chat & Reactions'}
+        maxWidthClass="max-w-md"
+      >
+        <MatchChatPanel
+          messages={activeChatMessages}
+          currentUserId={chatSenderId}
+          isLiveNetworked={activeTab === 'online' || activeTab === 'lan'}
+          networkLabel={
+            activeTab === 'online'
+              ? language === 'bn'
+                ? 'অনলাইন লাইভ'
+                : 'Online Live'
+              : activeTab === 'lan'
+              ? language === 'bn'
+                ? 'P2P লাইভ'
+                : 'P2P Live'
+              : undefined
+          }
+          defaultExpanded={true}
+          onSendMessage={handleSendChatMessage}
+          onSendReaction={handleSendReaction}
+        />
+      </Modal>
 
       {/* Pawn Promotion Modal */}
       <Modal

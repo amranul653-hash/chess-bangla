@@ -11,9 +11,9 @@ export const SettingsPage: React.FC = () => {
   const [resetSuccess, setResetSuccess] = useState(false);
 
   const boardThemes: { id: BoardTheme; labelBn: string; labelEn: string; light: string; dark: string }[] = [
-    { id: 'emerald', labelBn: 'এমারেল্ড (সবুজ)', labelEn: 'Emerald Academy', light: '#EAF2EE', dark: '#2E7D5B' },
-    { id: 'classic', labelBn: 'ক্লাসিক কাঠ', labelEn: 'Classic Wood', light: '#F0D9B5', dark: '#B58863' },
-    { id: 'midnight', labelBn: 'মিডনাইট স্লেট', labelEn: 'Midnight Slate', light: '#CBD5E1', dark: '#334155' },
+    { id: 'emerald', labelBn: 'এমারেল্ড (সবুজ)', labelEn: 'Emerald', light: '#EEEED2', dark: '#769656' },
+    { id: 'classic', labelBn: 'কাঠ (Wood)', labelEn: 'Wood', light: '#EDD8B6', dark: '#6A3C1D' },
+    { id: 'midnight', labelBn: 'স্টিল (Steel)', labelEn: 'Steel', light: '#E2E7EE', dark: '#5E6E82' },
   ];
 
   const pieceThemes: { id: PieceTheme; labelBn: string; labelEn: string }[] = [
