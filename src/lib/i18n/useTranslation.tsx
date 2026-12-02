@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import type { AppSettings, Language, PlanTier, PlayerProgressState } from '../../types/chess';
+import type { AppSettings, Language, PlanTier, PlayerColor, PlayerProgressState } from '../../types/chess';
 import {
   DEFAULT_SETTINGS,
   localProgressRepository,
@@ -20,6 +20,15 @@ import {
   classifyGoogleSignInError,
 } from '../auth/userProfileHelpers';
 
+export interface LiveBoardCoachContext {
+  fen: string;
+  movesCount: number;
+  playerColor?: PlayerColor;
+  modeLabelBn?: string;
+  modeLabelEn?: string;
+  isLiveBoard: boolean;
+}
+
 interface AppContextValue {
   settings: AppSettings;
   updateSettings: (patch: Partial<AppSettings>) => void;
@@ -39,6 +48,10 @@ interface AppContextValue {
   effectivePlan: PlanTier;
   immersivePlayActive: boolean;
   setImmersivePlayActive: (active: boolean) => void;
+  liveBoardContext: LiveBoardCoachContext | null;
+  setLiveBoardContext: (ctx: LiveBoardCoachContext | null) => void;
+  coachOpen: boolean;
+  setCoachOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
 const GUEST_USER: CurrentUser = {
@@ -62,6 +75,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [immersivePlayActive, setImmersivePlayActive] = useState(false);
+  const [liveBoardContext, setLiveBoardContext] = useState<LiveBoardCoachContext | null>(null);
+  const [coachOpen, setCoachOpen] = useState(false);
 
   const exchangeFirebaseTokenWithServer = useCallback(async (fbUser: FirebaseUser) => {
     const optimistic = buildOptimisticGoogleUser(fbUser);
@@ -221,6 +236,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         effectivePlan,
         immersivePlayActive,
         setImmersivePlayActive,
+        liveBoardContext,
+        setLiveBoardContext,
+        coachOpen,
+        setCoachOpen,
       }}
     >
       {children}

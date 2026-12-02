@@ -54,8 +54,8 @@ export function getLanConnectionStateMeta(state: LanConnectionState): LanConnect
         key: 'idle',
         bn: 'নিষ্ক্রিয় (প্রস্তুত)',
         en: 'Idle (Ready)',
-        detailBn: 'হোস্ট বা জয়েন নির্বাচন করে ৪ সংখ্যার কোডে লোকাল সংযোগ শুরু করুন।',
-        detailEn: 'Choose Host or Join to connect with a 4-digit room code.',
+        detailBn: 'রুম তৈরি করুন অথবা ৪ সংখ্যার রুম কোড লিখে বন্ধুদের সাথে খেলুন।',
+        detailEn: 'Create a room or enter a 4-digit room code to play with a friend.',
         tone: 'neutral',
       };
     case 'waiting_for_player':
@@ -72,17 +72,17 @@ export function getLanConnectionStateMeta(state: LanConnectionState): LanConnect
         key: 'connecting',
         bn: 'সংযুক্ত হচ্ছে…',
         en: 'Connecting…',
-        detailBn: 'লোকাল Wi-Fi / হটস্পটে স্বয়ংক্রিয়ভাবে সংযোগ স্থাপন হচ্ছে।',
-        detailEn: 'Automatically connecting over your local Wi-Fi or hotspot.',
+        detailBn: 'রুম যাচাই ও রিয়েল-টাইম সংযোগ স্থাপন হচ্ছে।',
+        detailEn: 'Verifying room code and establishing real-time sync.',
         tone: 'amber',
       };
     case 'connected':
       return {
         key: 'connected',
-        bn: 'সংযুক্ত',
-        en: 'Connected',
-        detailBn: 'সরাসরি লোকাল WebRTC পিয়ার-টু-পিয়ার চ্যানেল সক্রিয়।',
-        detailEn: 'Direct local WebRTC peer-to-peer data channel active.',
+        bn: 'রুমে সংযুক্ত!',
+        en: 'Connected to Room!',
+        detailBn: 'দুই খেলোয়াড়ের বোর্ড রিয়েল-টাইমে সিঙ্ক হচ্ছে।',
+        detailEn: 'Both boards are synchronized in real time.',
         tone: 'emerald',
       };
     case 'reconnecting':
@@ -91,7 +91,7 @@ export function getLanConnectionStateMeta(state: LanConnectionState): LanConnect
         bn: 'পুনঃসংযোগ হচ্ছে…',
         en: 'Reconnecting…',
         detailBn: 'সংযোগ সাময়িকভাবে বিচ্ছিন্ন—পুনরায় যুক্ত হওয়ার চেষ্টা চলছে।',
-        detailEn: 'Connection interrupted—attempting to restore local link.',
+        detailEn: 'Connection interrupted—attempting to restore room link.',
         tone: 'amber',
       };
     case 'disconnected':
@@ -99,8 +99,8 @@ export function getLanConnectionStateMeta(state: LanConnectionState): LanConnect
         key: 'disconnected',
         bn: 'সংযোগ বিচ্ছিন্ন',
         en: 'Disconnected',
-        detailBn: 'পিয়ার সংযোগ বিচ্ছিন্ন হয়েছে। একই Wi-Fi বা হটস্পটে আবার চেষ্টা করুন।',
-        detailEn: 'Peer connection closed. Verify both devices share the same Wi-Fi or hotspot.',
+        detailBn: 'সংযোগ বিচ্ছিন্ন হয়েছে। আবার রুম কোড দিয়ে চেষ্টা করুন।',
+        detailEn: 'Connection closed. Please verify network connection and try again.',
         tone: 'rose',
       };
     case 'ended':
@@ -108,8 +108,8 @@ export function getLanConnectionStateMeta(state: LanConnectionState): LanConnect
         key: 'ended',
         bn: 'সেশন সমাপ্ত',
         en: 'Ended',
-        detailBn: 'এই লোকাল সেশন শেষ হয়েছে।',
-        detailEn: 'This local LAN session has ended.',
+        detailBn: 'এই লোকাল ম্যাচ সেশন শেষ হয়েছে।',
+        detailEn: 'This local 1v1 session has ended.',
         tone: 'neutral',
       };
   }

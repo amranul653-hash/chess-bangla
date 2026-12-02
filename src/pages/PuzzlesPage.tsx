@@ -1,20 +1,34 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { type Square } from 'chess.js';
+import { useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Eye,
-  HelpCircle,
+  Flame,
+  Lightbulb,
   Lock,
   Puzzle,
   RotateCcw,
+  Settings,
   SkipForward,
-  Sparkles,
+  Trophy,
   Unlock,
-  XCircle,
 } from 'lucide-react';
 import { PUZZLES_DATA } from '../data/puzzles';
 import { XP_REWARDS } from '../config/xp';
 import { getEntitlementSnapshot } from '../lib/chess/entitlements';
+import {
+  buildPuzzleMilestonePath,
+  createPuzzleTimeline,
+  pushPuzzleTimelineFen,
+  stepPuzzleTimelineBack,
+  stepPuzzleTimelineForward,
+  type PuzzleMilestoneTile,
+  type PuzzleTimelineState,
+} from '../lib/chess/pathwayHelpers';
 import { buildPuzzleLevels } from '../lib/chess/puzzleLevels';
 import {
   getDailyPuzzleIndex,
@@ -25,10 +39,32 @@ import { playChessMoveSound, type ChessSoundEvent } from '../lib/audio/chessSoun
 import { useApp } from '../lib/i18n/useTranslation';
 import { touchStreakAndPractice } from '../lib/repositories/localRepositories';
 import { ArenaChessBoard } from '../components/chess/ArenaChessBoard';
+import { CoachSpeechHeader } from '../components/chess/CoachSpeechHeader';
+import { GameOptionsModal } from '../components/chess/GameOptionsModal';
 import { PuzzleTrailMap } from '../components/chess/PuzzleTrailMap';
+import { Modal } from '../components/ui/Modal';
+
+type PuzzleViewMode = 'trail' | 'solve';
+
+function formatElapsedTimer(totalSeconds: number): string {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
 
 export const PuzzlesPage: React.FC = () => {
-  const { t, language, progress, setProgress, settings, user, effectivePlan } = useApp();
+  const {
+    t,
+    language,
+    progress,
+    setProgress,
+    settings,
+    user,
+    effectivePlan,
+    setImmersivePlayActive,
+    setLiveBoardContext,
+  } = useApp();
+  const [searchParams] = useSearchParams();
   const published = useMemo(() => PUZZLES_DATA.filter((p) => p.isPublished), []);
 
   const levels = useMemo(
@@ -36,20 +72,31 @@ export const PuzzlesPage: React.FC = () => {
     [published, progress.solvedPuzzleIds]
   );
 
-  const initialLevelNumber = useMemo(() => {
+  const [viewMode, setViewMode] = useState<PuzzleViewMode>(() =>
+    searchParams.get('autostart') === '1' ? 'solve' : 'trail'
+  );
+  const [activeTileNumber, setActiveTileNumber] = useState<number | undefined>(undefined);
+  const [selectedLevelNumber, setSelectedLevelNumber] = useState<number>(() => {
     const unlockedIncomplete = levels.find((lvl) => lvl.isUnlocked && !lvl.isCompleted);
-    if (unlockedIncomplete) return unlockedIncomplete.levelNumber;
-    const lastUnlocked = [...levels].reverse().find((lvl) => lvl.isUnlocked);
-    return lastUnlocked?.levelNumber ?? 1;
-  }, []);
-
-  const [selectedLevelNumber, setSelectedLevelNumber] = useState<number>(initialLevelNumber);
-  const [puzzleIdxInLevel, setPuzzleIdxInLevel] = useState<number>(() => {
-    const lvl = levels.find((l) => l.levelNumber === initialLevelNumber);
-    return lvl ? lvl.nextUnsolvedIndex : 0;
+    return unlockedIncomplete?.levelNumber ?? 1;
   });
+  const [puzzleIdxInLevel, setPuzzleIdxInLevel] = useState<number>(0);
   const [isDailyMode, setIsDailyMode] = useState(false);
+  const [levelsModalOpen, setLevelsModalOpen] = useState(false);
+  const [optionsModalOpen, setOptionsModalOpen] = useState(false);
+  const [flipped, setFlipped] = useState(false);
   const [lockedNotice, setLockedNotice] = useState<string | null>(null);
+
+  // Lock viewport chrome when in Active Puzzle Solver mode
+  useEffect(() => {
+    setImmersivePlayActive(viewMode === 'solve');
+    return () => setImmersivePlayActive(false);
+  }, [viewMode, setImmersivePlayActive]);
+
+  const milestonePath = useMemo(
+    () => buildPuzzleMilestonePath(published, progress.solvedPuzzleIds, activeTileNumber),
+    [published, progress.solvedPuzzleIds, activeTileNumber]
+  );
 
   const dailyPuzzle = useMemo(() => {
     const eligible = published.filter((p) => p.isDailyEligible);
@@ -59,27 +106,78 @@ export const PuzzlesPage: React.FC = () => {
   const activeLevel =
     levels.find((l) => l.levelNumber === selectedLevelNumber) ?? levels[0];
   const levelPuzzles = activeLevel?.puzzles ?? published;
-  const activePuzzle = isDailyMode
-    ? dailyPuzzle
-    : levelPuzzles[puzzleIdxInLevel % levelPuzzles.length] ?? published[0];
+  const activeTile =
+    milestonePath.tiles.find((tile) => tile.tileNumber === milestonePath.currentTileNumber) ??
+    milestonePath.tiles[0];
 
-  const [fen, setFen] = useState(activePuzzle.fen);
+  const [explicitPuzzleId, setExplicitPuzzleId] = useState<string | null>(null);
+
+  const activePuzzle = useMemo(() => {
+    if (isDailyMode) return dailyPuzzle;
+    if (explicitPuzzleId) {
+      const found = published.find((p) => p.id === explicitPuzzleId);
+      if (found) return found;
+    }
+    return activeTile?.puzzle ?? levelPuzzles[puzzleIdxInLevel % levelPuzzles.length] ?? published[0];
+  }, [isDailyMode, dailyPuzzle, explicitPuzzleId, published, activeTile, levelPuzzles, puzzleIdxInLevel]);
+
+  const [timeline, setTimeline] = useState<PuzzleTimelineState>(() =>
+    createPuzzleTimeline(activePuzzle.fen)
+  );
   const [stepIndex, setStepIndex] = useState(0);
   const [status, setStatus] = useState<'playing' | 'wrong' | 'solved'>('playing');
   const [showHint, setShowHint] = useState(false);
   const [showSolution, setShowSolution] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
   const [lastSoundEvent, setLastSoundEvent] = useState<ChessSoundEvent | null>(null);
 
   const syncBoardToPuzzle = (nextPuzzle = activePuzzle) => {
-    setFen(nextPuzzle.fen);
+    setTimeline(createPuzzleTimeline(nextPuzzle.fen));
     setStepIndex(0);
     setStatus('playing');
     setShowHint(false);
     setShowSolution(false);
+    setElapsedSec(0);
+    setFlipped(false);
   };
+
+  useEffect(() => {
+    if (viewMode !== 'solve' || status === 'solved') return;
+    const id = window.setInterval(() => {
+      setElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [viewMode, status]);
 
   const today = getLocalDateKey();
   const ent = getEntitlementSnapshot(effectivePlan, user.subscriptionStatus, progress, today);
+
+  const dailyRemainingText =
+    ent.dailyPuzzlesRemaining === null
+      ? language === 'bn'
+        ? 'সীমাহীন পাজল'
+        : 'Unlimited Puzzles'
+      : `${t.puzzles.dailyQuota}: ${ent.dailyPuzzlesRemaining}`;
+
+  const handleSelectTile = (tile: PuzzleMilestoneTile) => {
+    setIsDailyMode(false);
+    setLockedNotice(null);
+    setActiveTileNumber(tile.tileNumber);
+    setExplicitPuzzleId(tile.puzzle.id);
+    setSelectedLevelNumber(tile.levelNumber);
+    syncBoardToPuzzle(tile.puzzle);
+    setViewMode('solve');
+  };
+
+  const handleStartCurrentTrail = () => {
+    setIsDailyMode(false);
+    setLockedNotice(null);
+    const tile = activeTile ?? milestonePath.tiles[0];
+    setActiveTileNumber(tile.tileNumber);
+    setExplicitPuzzleId(tile.puzzle.id);
+    syncBoardToPuzzle(tile.puzzle);
+    setViewMode('solve');
+  };
 
   const handleSelectLevel = (levelNumber: number) => {
     const target = levels.find((l) => l.levelNumber === levelNumber);
@@ -97,13 +195,47 @@ export const PuzzlesPage: React.FC = () => {
     setSelectedLevelNumber(levelNumber);
     const nextIdx = target.nextUnsolvedIndex;
     setPuzzleIdxInLevel(nextIdx);
-    syncBoardToPuzzle(target.puzzles[nextIdx] ?? target.puzzles[0]);
+    const targetPuzzle = target.puzzles[nextIdx] ?? target.puzzles[0];
+    setExplicitPuzzleId(targetPuzzle.id);
+    syncBoardToPuzzle(targetPuzzle);
+    setLevelsModalOpen(false);
+    setViewMode('solve');
   };
 
+  const handleSelectDaily = () => {
+    setIsDailyMode(true);
+    setLockedNotice(null);
+    setExplicitPuzzleId(null);
+    syncBoardToPuzzle(dailyPuzzle);
+    setViewMode('solve');
+  };
+
+  const currentFen = timeline.fens[timeline.cursor] ?? activePuzzle.fen;
+  const isAtLatestCursor = timeline.cursor === timeline.fens.length - 1;
+
+  useEffect(() => {
+    if (viewMode !== 'solve') {
+      setLiveBoardContext(null);
+      return;
+    }
+    setLiveBoardContext({
+      fen: currentFen,
+      movesCount: stepIndex,
+      playerColor: activePuzzle.sideToMove,
+      modeLabelBn: 'পাজল বোর্ড',
+      modeLabelEn: 'Puzzle Board',
+      isLiveBoard: true,
+    });
+  }, [viewMode, currentFen, stepIndex, activePuzzle.sideToMove, setLiveBoardContext]);
+
+  useEffect(() => {
+    return () => setLiveBoardContext(null);
+  }, [setLiveBoardContext]);
+
   const handleMoveAttempt = (from: Square, to: Square) => {
-    if (status === 'solved') return;
+    if (status === 'solved' || !isAtLatestCursor) return;
     const promo = activePuzzle.solution[stepIndex]?.includes('=') ? 'q' : undefined;
-    const outcome = validatePuzzleMove(activePuzzle, fen, stepIndex, from, to, promo);
+    const outcome = validatePuzzleMove(activePuzzle, currentFen, stepIndex, from, to, promo);
     if (!outcome.legal) return;
 
     if (!outcome.correct) {
@@ -111,7 +243,7 @@ export const PuzzlesPage: React.FC = () => {
       return;
     }
 
-    setFen(outcome.nextFen);
+    setTimeline((prev) => pushPuzzleTimelineFen(prev, outcome.nextFen));
     setStepIndex(outcome.nextStepIndex);
 
     const soundSan = outcome.playerMoveSan ?? '';
@@ -170,345 +302,343 @@ export const PuzzlesPage: React.FC = () => {
   const handleNextPuzzle = () => {
     setIsDailyMode(false);
     setLockedNotice(null);
-    if (!activeLevel) return;
-
-    const nextIdxInLevel = puzzleIdxInLevel + 1;
-    if (nextIdxInLevel < activeLevel.puzzles.length) {
-      setPuzzleIdxInLevel(nextIdxInLevel);
-      syncBoardToPuzzle(activeLevel.puzzles[nextIdxInLevel]);
-      return;
-    }
-
-    const nextLevel = levels.find((l) => l.levelNumber === activeLevel.levelNumber + 1);
-    if (nextLevel && nextLevel.isUnlocked) {
-      setSelectedLevelNumber(nextLevel.levelNumber);
-      setPuzzleIdxInLevel(nextLevel.nextUnsolvedIndex);
-      syncBoardToPuzzle(nextLevel.puzzles[nextLevel.nextUnsolvedIndex] ?? nextLevel.puzzles[0]);
-      return;
-    }
-
-    setPuzzleIdxInLevel(0);
-    syncBoardToPuzzle(activeLevel.puzzles[0]);
+    const nextTileNum = (milestonePath.currentTileNumber % 10) + 1;
+    const nextTile = milestonePath.tiles.find((t) => t.tileNumber === nextTileNum) ?? milestonePath.tiles[0];
+    setActiveTileNumber(nextTile.tileNumber);
+    setExplicitPuzzleId(nextTile.puzzle.id);
+    setSelectedLevelNumber(nextTile.levelNumber);
+    syncBoardToPuzzle(nextTile.puzzle);
   };
 
-  const handleSelectDaily = () => {
-    setIsDailyMode(true);
-    setLockedNotice(null);
-    syncBoardToPuzzle(dailyPuzzle);
-  };
+  const boardOrientation = flipped
+    ? activePuzzle.sideToMove === 'w'
+      ? 'b'
+      : 'w'
+    : activePuzzle.sideToMove;
 
-  const totalSolved = levels.reduce((acc, lvl) => acc + lvl.solvedCount, 0);
-  const totalPuzzles = levels.reduce((acc, lvl) => acc + lvl.totalCount, 0);
-  const nextLevelAfterActive = levels.find(
-    (l) => activeLevel && l.levelNumber === activeLevel.levelNumber + 1
-  );
+  const coachTurnLabel =
+    activePuzzle.sideToMove === 'w'
+      ? language === 'bn'
+        ? 'সাদা চালবে'
+        : 'White to Move'
+      : language === 'bn'
+      ? 'কালো চালবে'
+      : 'Black to Move';
+
+  const coachMessage =
+    status === 'solved'
+      ? `${t.puzzles.solvedSuccess} ${
+          language === 'bn' ? activePuzzle.explanationBn : activePuzzle.explanationEn
+        }`
+      : status === 'wrong'
+      ? `${t.puzzles.wrongMove} ${
+          language === 'bn' ? activePuzzle.hintBn : activePuzzle.hintEn
+        }`
+      : showSolution
+      ? `${language === 'bn' ? 'সমাধান:' : 'Solution:'} ${activePuzzle.solution.join(' → ')}`
+      : showHint
+      ? language === 'bn'
+        ? activePuzzle.hintBn
+        : activePuzzle.hintEn
+      : language === 'bn'
+      ? `${activePuzzle.titleBn} — সেরা কৌশলগত চালটি খুঁজুন।`
+      : `${activePuzzle.titleEn} — Find the strongest tactical move.`;
 
   return (
-    <div data-last-sound-event={lastSoundEvent ?? ''} className="space-y-6">
-      {/* Header & Quota Strip */}
-      <div className="rounded-2xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-white dark:bg-[#302E2B] p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-extrabold flex items-center gap-2 text-slate-900 dark:text-white">
-            <Puzzle className="w-5 h-5 text-[#5C8B2F] dark:text-[#81B64C]" />
-            <span>{t.puzzles.title}</span>
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-[#9E9B95] mt-1">
-            {language === 'bn'
-              ? 'ধাপে ধাপে পাজল সমাধান করে পরবর্তী লেভেল আনলক করুন'
-              : 'Solve puzzles level by level to unlock higher tactical stages'}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5 text-xs font-semibold">
-          <div className="px-3 py-1.5 rounded-lg bg-[#F4F3EF] dark:bg-[#262421] border border-[#E2DFD9] dark:border-[#3D3A36] tabular-nums">
-            {language === 'bn' ? 'অগ্রগতি:' : 'Cleared:'}{' '}
-            <span className="text-[#5C8B2F] dark:text-[#81B64C] font-bold">
-              {totalSolved}/{totalPuzzles}
-            </span>
-          </div>
-          <div className="px-3 py-1.5 rounded-lg bg-[#F4F3EF] dark:bg-[#262421] border border-[#E2DFD9] dark:border-[#3D3A36] tabular-nums">
-            {language === 'bn' ? 'পাজল রেটিং:' : 'Puzzle Rating:'}{' '}
-            <span className="text-amber-400 font-bold">{progress.puzzleRating}</span>
-          </div>
-          <div className="px-3 py-1.5 rounded-lg bg-[#81B64C]/18 text-[#4E7925] dark:text-[#81B64C] tabular-nums">
-            {ent.dailyPuzzlesRemaining === null
-              ? language === 'bn'
-                ? 'সীমাহীন পাজল'
-                : 'Unlimited Puzzles'
-              : `${t.puzzles.dailyQuota}: ${ent.dailyPuzzlesRemaining}`}
-          </div>
-        </div>
-      </div>
+    <div
+      data-last-sound-event={lastSoundEvent ?? ''}
+      className={viewMode === 'solve' ? 'h-full min-h-0 flex flex-col' : 'space-y-5'}
+    >
+      {viewMode === 'trail' ? (
+        <PuzzleTrailMap
+          tiles={milestonePath.tiles}
+          currentTileNumber={milestonePath.currentTileNumber}
+          milestoneTarget={milestonePath.milestoneTarget}
+          solvedCount={milestonePath.solvedCount}
+          progressPercent={milestonePath.progressPercent}
+          puzzleRating={progress.puzzleRating}
+          streak={progress.currentStreak}
+          dailyRemainingText={dailyRemainingText}
+          isDailyMode={isDailyMode}
+          language={language}
+          pieceTheme={settings.pieceTheme}
+          onSelectTile={handleSelectTile}
+          onSolvePuzzles={handleStartCurrentTrail}
+          onOpenLevelsModal={() => setLevelsModalOpen(true)}
+          onSelectDaily={handleSelectDaily}
+        />
+      ) : (
+        /* LOCKED ACTIVE PUZZLE SOLVER (Chess.com Image 5 flow) */
+        <section
+          data-testid="puzzle-active-workspace"
+          className="cb-puzzle-stage-column h-full min-h-0 flex flex-col justify-between gap-2 md:gap-1.5 max-w-[560px] md:max-w-full w-full mx-auto overflow-hidden"
+        >
+          {/* 1. Compact Top Bar */}
+          <div className="h-11 md:h-9 shrink-0 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] px-2 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              data-testid="puzzle-back-to-trail-btn"
+              onClick={() => setViewMode('trail')}
+              aria-label={language === 'bn' ? 'ট্রেইলে ফিরুন' : 'Back to Trail'}
+              className="w-9 h-9 md:w-7 md:h-7 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 shrink-0 transition-colors"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
 
-      {/* Emerald Meadow Trail Map */}
-      <PuzzleTrailMap
-        levels={levels}
-        selectedLevelNumber={selectedLevelNumber}
-        isDailyMode={isDailyMode}
-        language={language}
-        pieceTheme={settings.pieceTheme}
-        onSelectLevel={handleSelectLevel}
-      />
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-7 h-7 rounded-lg bg-[#C98C4B] border-b-[2px] border-[#7C4E22] flex items-center justify-center text-[#2B1707] shrink-0">
+                <Puzzle className="w-4 h-4" />
+              </span>
+              <span className="text-sm font-extrabold text-slate-900 dark:text-white truncate tabular-nums">
+                {isDailyMode
+                  ? t.puzzles.dailyPuzzleTag
+                  : language === 'bn'
+                  ? `পাজল · ধাপ ${milestonePath.currentTileNumber}`
+                  : `Puzzles · #${milestonePath.currentTileNumber}`}
+              </span>
+            </div>
 
-      {/* Level-by-Level Progression Cards (Level 1, Level 2, Level 3...) */}
-      <section
-        data-testid="puzzle-levels-progression"
-        aria-label={language === 'bn' ? 'লেভেল ভিত্তিক পাজল' : 'Puzzle levels progression'}
-        className="rounded-2xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-white dark:bg-[#302E2B] p-5 space-y-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
-              {language === 'bn' ? 'লেভেল প্রগ্রেশন (Level 1, 2, 3…)' : 'Level Progression (Level 1, 2, 3…)'}
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-[#9E9B95]">
-              {language === 'bn'
-                ? 'প্রতিটি লেভেলের পাজল সমাধান করলেই পরের লেভেল আনলক হবে।'
-                : 'Complete each level to unlock the next challenge tier.'}
-            </p>
+            <button
+              type="button"
+              data-testid="puzzle-options-btn"
+              onClick={() => setOptionsModalOpen(true)}
+              aria-label={language === 'bn' ? 'অপশন ও থিম' : 'Options & Themes'}
+              className="w-9 h-9 md:w-7 md:h-7 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 shrink-0 transition-colors"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
           </div>
-          <button
-            type="button"
-            data-testid="daily-puzzle-toggle-btn"
-            onClick={handleSelectDaily}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold border transition-colors whitespace-nowrap ${
-              isDailyMode
-                ? 'bg-amber-500 text-slate-950 border-amber-500'
-                : 'border-amber-500/40 text-amber-400 hover:bg-amber-500/10'
+
+          {/* 2. Coach Arif Prompt / Status Bubble */}
+          <div className="shrink-0">
+            <CoachSpeechHeader
+              message={coachMessage}
+              turnColor={activePuzzle.sideToMove}
+              turnLabel={coachTurnLabel}
+              testId={status === 'solved' ? 'puzzle-solved-banner' : 'puzzle-coach-prompt'}
+            />
+          </div>
+
+          {/* 3. Centered 8x8 Board (container-sized so never overflows 390x844) */}
+          <div className="cb-board-cq-box flex-1 md:flex-none min-h-0 w-full flex items-center justify-center overflow-hidden">
+            <div
+              data-testid="puzzle-board-frame"
+              className="cb-compact-board-frame aspect-square shrink-0 flex items-center justify-center"
+            >
+              <ArenaChessBoard
+                fen={currentFen}
+                orientation={boardOrientation}
+                boardTheme={settings.boardTheme}
+                pieceTheme={settings.pieceTheme}
+                showCoordinates={settings.showCoordinates}
+                showLegalDots={settings.showLegalDots}
+                perspective3d={false}
+                containerClassName="max-w-none"
+                interactive={status !== 'solved' && isAtLatestCursor}
+                allowedColor={activePuzzle.sideToMove}
+                onMoveAttempt={handleMoveAttempt}
+              />
+            </div>
+          </div>
+
+          {/* 4. Live Timer + Rating + Streak + Milestone Bar */}
+          <div className="shrink-0 px-2 flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-3 tabular-nums">
+              <span
+                data-testid="puzzle-timer"
+                className="font-mono font-bold px-2 py-0.5 rounded bg-slate-200 dark:bg-[#2B2926] text-slate-800 dark:text-slate-100"
+              >
+                {formatElapsedTimer(elapsedSec)}
+              </span>
+              <span className="inline-flex items-center gap-1 font-extrabold text-slate-800 dark:text-white">
+                <Trophy className="w-3.5 h-3.5 text-amber-400" />
+                <span>{progress.puzzleRating}</span>
+              </span>
+              <span className="inline-flex items-center gap-1 font-extrabold text-orange-400">
+                <Flame className="w-3.5 h-3.5 fill-orange-400" />
+                <span>{progress.currentStreak}</span>
+              </span>
+            </div>
+
+            <div className="flex-1 max-w-[160px] flex items-center gap-2">
+              <div className="flex-1 h-2 rounded-full bg-slate-200 dark:bg-[#2B2926] overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-[#81B64C] transition-all duration-300"
+                  style={{ width: `${milestonePath.progressPercent}%` }}
+                />
+              </div>
+              <span className="text-[11px] font-extrabold text-[#5C8B2F] dark:text-[#9CE05A] tabular-nums">
+                {milestonePath.solvedCount}/{milestonePath.milestoneTarget}
+              </span>
+            </div>
+          </div>
+
+          {/* 5. Bottom Toolbar: Hint | < Back | > Forward | Next / Solution */}
+          <div
+            data-testid="puzzle-bottom-bar"
+            className={`shrink-0 grid gap-1.5 h-[54px] md:h-11 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] p-1 ${
+              status === 'solved' ? 'grid-cols-5' : 'grid-cols-4'
             }`}
           >
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>{t.puzzles.dailyPuzzleTag}</span>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {levels.map((lvl) => {
-            const isSelected = !isDailyMode && selectedLevelNumber === lvl.levelNumber;
-            return (
+            {status === 'solved' ? (
               <button
-                key={lvl.levelNumber}
                 type="button"
-                data-testid={`puzzle-level-card-${lvl.levelNumber}`}
-                data-locked={!lvl.isUnlocked ? 'true' : 'false'}
-                onClick={() => handleSelectLevel(lvl.levelNumber)}
-                className={`text-left p-4 min-h-[92px] w-full min-w-0 rounded-xl border transition-colors flex flex-col justify-between gap-2 ${
-                  !lvl.isUnlocked
-                    ? 'border-[#E2DFD9] dark:border-[#3D3A36]/70 bg-[#F4F3EF]/70 dark:bg-[#262421]/70 text-slate-400 hover:border-amber-500/40'
-                    : isSelected
-                    ? 'border-[#81B64C] bg-[#81B64C]/16'
-                    : 'border-[#E2DFD9] dark:border-[#3D3A36] bg-[#F4F3EF] dark:bg-[#262421] hover:border-[#81B64C]/55'
-                }`}
+                data-testid="puzzle-next-btn"
+                onClick={handleNextPuzzle}
+                className="col-span-2 rounded-lg bg-[#81B64C] hover:bg-[#8EC457] text-[#121C08] flex items-center justify-center gap-1.5 text-xs font-extrabold transition-colors"
               >
-                <div className="w-full min-w-0 flex items-center justify-between gap-2 text-xs">
-                  <span className="font-extrabold text-[#5C8B2F] dark:text-[#81B64C] tabular-nums">
-                    {language === 'bn' ? `লেভেল ${lvl.levelNumber}` : `Level ${lvl.levelNumber}`}
-                  </span>
-                  {lvl.isCompleted ? (
-                    <span className="inline-flex items-center gap-1 text-[#5C8B2F] dark:text-[#81B64C] font-bold shrink-0">
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>{language === 'bn' ? 'সম্পন্ন' : 'Completed'}</span>
-                    </span>
-                  ) : lvl.isUnlocked ? (
-                    <span className="inline-flex items-center gap-1 text-cyan-400 font-bold shrink-0">
-                      <Unlock className="w-3.5 h-3.5" />
-                      <span>{language === 'bn' ? 'উন্মুক্ত' : 'Unlocked'}</span>
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 text-slate-400 font-semibold shrink-0">
-                      <Lock className="w-3.5 h-3.5" />
-                      <span>{language === 'bn' ? 'তালাবদ্ধ' : 'Locked'}</span>
-                    </span>
-                  )}
-                </div>
-
-                <div className="w-full min-w-0 space-y-1">
-                  <div className="text-sm font-bold leading-snug text-slate-900 dark:text-white">
-                    {language === 'bn' ? lvl.titleBn : lvl.titleEn}
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-[#9E9B95] flex items-start justify-between gap-2 tabular-nums">
-                    <span className="leading-snug">
-                      {language === 'bn' ? lvl.subtitleBn : lvl.subtitleEn}
-                    </span>
-                    <span className="font-bold shrink-0">
-                      {lvl.solvedCount}/{lvl.totalCount}
-                    </span>
-                  </div>
-                </div>
+                <SkipForward className="w-4 h-4 shrink-0" />
+                <span>{t.puzzles.nextPuzzle}</span>
               </button>
-            );
-          })}
-        </div>
+            ) : (
+              <button
+                type="button"
+                data-testid="puzzle-hint-btn"
+                onClick={() => setShowHint((v) => !v)}
+                className="rounded-lg flex flex-col md:flex-row items-center justify-center gap-0.5 md:gap-1.5 text-[11px] md:text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+              >
+                <Lightbulb className="w-4 h-4 text-amber-400" />
+                <span>{t.puzzles.hint}</span>
+              </button>
+            )}
 
-        {lockedNotice && (
-          <div
-            role="status"
-            data-testid="puzzle-locked-notice"
-            className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/35 text-xs text-amber-300 flex items-center gap-2"
-          >
-            <Lock className="w-4 h-4 shrink-0" />
-            <span>{lockedNotice}</span>
+            <button
+              type="button"
+              data-testid="puzzle-back-btn"
+              disabled={timeline.cursor === 0}
+              onClick={() => setTimeline((prev) => stepPuzzleTimelineBack(prev))}
+              className="rounded-lg flex flex-col md:flex-row items-center justify-center gap-0.5 md:gap-1.5 text-[11px] md:text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-40 transition-colors"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              <span>{language === 'bn' ? 'পেছনে' : 'Back'}</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="puzzle-forward-btn"
+              disabled={timeline.cursor >= timeline.fens.length - 1}
+              onClick={() => setTimeline((prev) => stepPuzzleTimelineForward(prev))}
+              className="rounded-lg flex flex-col md:flex-row items-center justify-center gap-0.5 md:gap-1.5 text-[11px] md:text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-40 transition-colors"
+            >
+              <ChevronRight className="w-4 h-4" />
+              <span>{language === 'bn' ? 'সামনে' : 'Forward'}</span>
+            </button>
+
+            {status === 'solved' ? (
+              <button
+                type="button"
+                onClick={() => syncBoardToPuzzle(activePuzzle)}
+                className="rounded-lg flex flex-col md:flex-row items-center justify-center gap-0.5 md:gap-1.5 text-[11px] md:text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>{t.puzzles.retry}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="puzzle-solution-btn"
+                onClick={() => setShowSolution((v) => !v)}
+                className="rounded-lg flex flex-col md:flex-row items-center justify-center gap-0.5 md:gap-1.5 text-[11px] md:text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors"
+              >
+                <Eye className="w-4 h-4 text-sky-400" />
+                <span>{language === 'bn' ? 'সমাধান' : 'Solution'}</span>
+              </button>
+            )}
           </div>
-        )}
+        </section>
+      )}
 
-        {/* Puzzles inside the Active Level */}
-        {!isDailyMode && activeLevel && (
-          <div className="pt-3 border-t border-[#E2DFD9] dark:border-[#3D3A36] flex flex-wrap items-center gap-2">
-            <span className="text-xs font-bold text-slate-500 dark:text-[#9E9B95] mr-1">
-              {language === 'bn'
-                ? `লেভেল ${activeLevel.levelNumber}-এর পাজল:`
-                : `Level ${activeLevel.levelNumber} Puzzles:`}
-            </span>
-            {activeLevel.puzzles.map((p, idx) => {
-              const solved = progress.solvedPuzzleIds.includes(p.id);
-              const isCurrent = puzzleIdxInLevel % activeLevel.puzzles.length === idx;
+      {/* Levels Progression Drawer/Modal accessible from Trail List button */}
+      <Modal
+        open={levelsModalOpen}
+        onClose={() => setLevelsModalOpen(false)}
+        title={language === 'bn' ? 'পাজল লেভেলসমূহ' : 'Puzzle Levels'}
+        maxWidthClass="max-w-lg"
+      >
+        <div data-testid="puzzle-levels-progression" className="space-y-3">
+          {lockedNotice && (
+            <div
+              role="status"
+              data-testid="puzzle-locked-notice"
+              className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/35 text-xs text-amber-300 flex items-center gap-2"
+            >
+              <Lock className="w-4 h-4 shrink-0" />
+              <span>{lockedNotice}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {levels.map((lvl) => {
+              const isSelected = !isDailyMode && selectedLevelNumber === lvl.levelNumber;
               return (
                 <button
-                  key={p.id}
+                  key={lvl.levelNumber}
                   type="button"
-                  data-testid={`level-puzzle-btn-${idx + 1}`}
-                  onClick={() => {
-                    setPuzzleIdxInLevel(idx);
-                    syncBoardToPuzzle(p);
-                  }}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-lg border text-xs font-bold transition-colors tabular-nums ${
-                    isCurrent
-                      ? 'bg-[#81B64C] text-[#121C08] border-[#81B64C]'
-                      : solved
-                      ? 'border-[#81B64C]/50 bg-[#81B64C]/12 text-[#5C8B2F] dark:text-[#81B64C]'
-                      : 'border-[#D7D3CA] dark:border-[#3D3A36] text-slate-600 dark:text-[#C5C2BC]'
+                  data-testid={`puzzle-level-card-${lvl.levelNumber}`}
+                  data-locked={!lvl.isUnlocked ? 'true' : 'false'}
+                  onClick={() => handleSelectLevel(lvl.levelNumber)}
+                  className={`text-left p-3.5 rounded-xl border transition-colors flex flex-col justify-between gap-2 ${
+                    !lvl.isUnlocked
+                      ? 'border-slate-200 dark:border-white/10 bg-slate-50/70 dark:bg-[#24221F]/60 text-slate-400'
+                      : isSelected
+                      ? 'border-[#81B64C] bg-[#81B64C]/16'
+                      : 'border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#24221F] hover:border-[#81B64C]/60'
                   }`}
                 >
-                  {solved && <CheckCircle2 className="w-3.5 h-3.5" />}
-                  <span>
-                    {language === 'bn' ? `পাজল ${idx + 1}` : `Puzzle ${idx + 1}`}
-                  </span>
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-extrabold text-[#5C8B2F] dark:text-[#81B64C] tabular-nums">
+                      {language === 'bn' ? `লেভেল ${lvl.levelNumber}` : `Level ${lvl.levelNumber}`}
+                    </span>
+                    {lvl.isCompleted ? (
+                      <span className="inline-flex items-center gap-1 text-[#5C8B2F] dark:text-[#81B64C] font-bold">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>{language === 'bn' ? 'সম্পন্ন' : 'Completed'}</span>
+                      </span>
+                    ) : lvl.isUnlocked ? (
+                      <span className="inline-flex items-center gap-1 text-cyan-400 font-bold">
+                        <Unlock className="w-3.5 h-3.5" />
+                        <span>{language === 'bn' ? 'উন্মুক্ত' : 'Unlocked'}</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-slate-400 font-semibold">
+                        <Lock className="w-3.5 h-3.5" />
+                        <span>{language === 'bn' ? 'তালাবদ্ধ' : 'Locked'}</span>
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <div className="text-sm font-bold text-slate-900 dark:text-white leading-snug">
+                      {language === 'bn' ? lvl.titleBn : lvl.titleEn}
+                    </div>
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between gap-2 mt-0.5 tabular-nums">
+                      <span className="truncate">
+                        {language === 'bn' ? lvl.subtitleBn : lvl.subtitleEn}
+                      </span>
+                      <span className="font-bold shrink-0">
+                        {lvl.solvedCount}/{lvl.totalCount}
+                      </span>
+                    </div>
+                  </div>
                 </button>
               );
             })}
           </div>
-        )}
-      </section>
-
-      {/* Main Puzzle Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-7 flex justify-center">
-          <ArenaChessBoard
-            fen={fen}
-            orientation={activePuzzle.sideToMove}
-            boardTheme={settings.boardTheme}
-            pieceTheme={settings.pieceTheme}
-            showCoordinates={settings.showCoordinates}
-            showLegalDots={settings.showLegalDots}
-            interactive={status !== 'solved'}
-            allowedColor={activePuzzle.sideToMove}
-            onMoveAttempt={handleMoveAttempt}
-          />
         </div>
+      </Modal>
 
-        <div className="lg:col-span-5 rounded-2xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-white dark:bg-[#302E2B] p-5 space-y-4">
-          <div className="flex items-center justify-between text-xs text-slate-400 tabular-nums">
-            <span>
-              {isDailyMode
-                ? t.puzzles.dailyPuzzleTag
-                : language === 'bn'
-                ? `লেভেল ${activeLevel?.levelNumber ?? 1}`
-                : `Level ${activeLevel?.levelNumber ?? 1}`}{' '}
-              · {activePuzzle.theme}
-            </span>
-            <span className="font-mono">#{activePuzzle.rating}</span>
-          </div>
-
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-            {language === 'bn' ? activePuzzle.titleBn : activePuzzle.titleEn}
-          </h2>
-
-          <div className="text-xs font-bold text-[#5C8B2F] dark:text-[#81B64C]">
-            {activePuzzle.sideToMove === 'w' ? t.play.turnWhite : t.play.turnBlack} — {t.puzzles.yourMove}
-          </div>
-
-          {status === 'wrong' && (
-            <div className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-start gap-2.5 text-xs text-rose-300">
-              <XCircle className="w-4 h-4 shrink-0 mt-0.5" />
-              <div>
-                <div className="font-bold">{t.puzzles.wrongMove}</div>
-                <p className="mt-1 text-slate-300">
-                  {language === 'bn' ? activePuzzle.hintBn : activePuzzle.hintEn}
-                </p>
-              </div>
-            </div>
-          )}
-
-          {status === 'solved' && (
-            <div
-              data-testid="puzzle-solved-banner"
-              className="p-4 rounded-xl bg-[#81B64C]/18 border border-[#81B64C]/45 space-y-2 text-xs"
-            >
-              <div className="font-bold text-[#5C8B2F] dark:text-[#9CE05A] flex items-center gap-1.5 text-sm">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{t.puzzles.solvedSuccess}</span>
-              </div>
-              <p className="text-slate-600 dark:text-[#E5E3DF] leading-relaxed">
-                {language === 'bn' ? activePuzzle.explanationBn : activePuzzle.explanationEn}
-              </p>
-              {!isDailyMode && activeLevel?.isCompleted && nextLevelAfterActive?.isUnlocked && (
-                <div className="pt-1 font-bold text-amber-400">
-                  {language === 'bn'
-                    ? `অভিনন্দন! লেভেল ${nextLevelAfterActive.levelNumber} এখন আনলক হয়েছে।`
-                    : `Level ${activeLevel.levelNumber} cleared! Level ${nextLevelAfterActive.levelNumber} is now unlocked.`}
-                </div>
-              )}
-            </div>
-          )}
-
-          {showHint && status !== 'solved' && (
-            <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-500/30 text-xs text-amber-300">
-              {language === 'bn' ? activePuzzle.hintBn : activePuzzle.hintEn}
-            </div>
-          )}
-
-          {showSolution && (
-            <div className="p-3 rounded-xl bg-[#F4F3EF] dark:bg-[#262421] border border-[#3D3A36] text-xs font-mono">
-              {activePuzzle.solution.join(' → ')}
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-2.5 pt-2">
-            <button
-              type="button"
-              onClick={() => setShowHint((v) => !v)}
-              className="inline-flex items-center justify-center gap-1.5 py-2.5 min-h-[44px] rounded-xl border border-amber-500/40 text-amber-400 text-xs font-bold"
-            >
-              <HelpCircle className="w-4 h-4" />
-              <span>{t.puzzles.hint}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => syncBoardToPuzzle(activePuzzle)}
-              className="inline-flex items-center justify-center gap-1.5 py-2.5 min-h-[44px] rounded-xl border border-[#D7D3CA] dark:border-[#4A4640] text-xs font-bold"
-            >
-              <RotateCcw className="w-4 h-4" />
-              <span>{t.puzzles.retry}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSolution((v) => !v)}
-              className="inline-flex items-center justify-center gap-1.5 py-2.5 min-h-[44px] rounded-xl border border-[#D7D3CA] dark:border-[#4A4640] text-xs font-bold"
-            >
-              <Eye className="w-4 h-4" />
-              <span>{t.puzzles.showSolution}</span>
-            </button>
-            <button
-              type="button"
-              data-testid="puzzle-next-btn"
-              onClick={handleNextPuzzle}
-              className="cb-btn-green inline-flex items-center justify-center gap-1.5 py-2.5 min-h-[44px] rounded-xl text-xs font-extrabold"
-            >
-              <SkipForward className="w-4 h-4" />
-              <span>{t.puzzles.nextPuzzle}</span>
-            </button>
-          </div>
-        </div>
-      </div>
+      {/* Board Theme & Options Modal inside Active Puzzle */}
+      <GameOptionsModal
+        open={optionsModalOpen}
+        onClose={() => setOptionsModalOpen(false)}
+        canRestartOrChangeClock={false}
+        timeControlId="10m"
+        onSelectTimeControl={() => {}}
+        onNewGame={() => syncBoardToPuzzle(activePuzzle)}
+        onFlipBoard={() => setFlipped((f) => !f)}
+        canOfferDraw={false}
+        onOfferDraw={() => {}}
+        onBackToHub={() => setViewMode('trail')}
+      />
     </div>
   );
 };

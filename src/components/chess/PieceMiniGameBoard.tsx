@@ -312,7 +312,7 @@ export const PieceMiniGameBoard: React.FC<PieceMiniGameBoardProps> = ({
   const playerCoords = squareToGrid(state.pieceSquare);
 
   return (
-    <div className="w-full max-w-[420px] mx-auto lg:mx-0">
+    <div className="w-full max-w-[420px] md:max-w-[540px] xl:max-w-[560px] mx-auto lg:mx-0">
       <div
         className={`relative rounded-xl border ${palette.border} ${palette.bezel} shadow-[0_16px_36px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.16)] ${
           showCoordinates ? 'pt-2 sm:pt-2.5 px-0.5 pb-0' : 'p-2 sm:p-2.5'

@@ -108,15 +108,15 @@ export const OpponentDialogueCard: React.FC<OpponentDialogueCardProps> = ({
   return (
     <div
       data-testid="opponent-dialogue-card"
-      className="h-[78px] shrink-0 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] px-2.5 py-2 flex items-center gap-2.5"
+      className="h-[78px] md:h-[54px] shrink-0 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] px-2.5 py-2 md:py-1 flex items-center gap-2.5"
     >
       {/* Left: Opponent Avatar Illustration */}
-      <div className="relative w-12 h-12 sm:w-14 sm:h-14 rounded-xl overflow-hidden border border-slate-200 dark:border-white/15 shrink-0">
+      <div className="relative w-12 h-12 sm:w-14 sm:h-14 md:w-11 md:h-11 rounded-xl overflow-hidden border border-slate-200 dark:border-white/15 shrink-0">
         <OpponentAvatarIllustration persona={persona} />
       </div>
 
       {/* Right: Name/Clock row + Speech Bubble Box */}
-      <div className="flex-1 min-w-0 h-full flex flex-col justify-between gap-1">
+      <div className="flex-1 min-w-0 h-full flex flex-col justify-between gap-1 md:gap-0.5">
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <span
@@ -163,13 +163,13 @@ export const OpponentDialogueCard: React.FC<OpponentDialogueCardProps> = ({
           data-testid="opponent-speech-bubble"
           role="status"
           aria-live="polite"
-          className="relative flex-1 min-h-[34px] rounded-lg bg-slate-100 dark:bg-[#2B2926] border border-slate-200 dark:border-white/10 px-2.5 py-1 flex items-center"
+          className="relative flex-1 min-h-[34px] md:min-h-[22px] rounded-lg bg-slate-100 dark:bg-[#2B2926] border border-slate-200 dark:border-white/10 px-2.5 py-1 md:py-0.5 flex items-center"
         >
           <span
             aria-hidden="true"
-            className="absolute -left-1.5 top-2.5 w-2.5 h-2.5 rotate-45 bg-slate-100 dark:bg-[#2B2926] border-l border-b border-slate-200 dark:border-white/10"
+            className="absolute -left-1.5 top-2.5 md:top-1.5 w-2.5 h-2.5 rotate-45 bg-slate-100 dark:bg-[#2B2926] border-l border-b border-slate-200 dark:border-white/10"
           />
-          <p className="relative z-10 text-xs font-semibold text-slate-800 dark:text-[#F1EFEA] leading-snug line-clamp-2">
+          <p className="relative z-10 text-xs font-semibold text-slate-800 dark:text-[#F1EFEA] leading-snug line-clamp-2 md:line-clamp-1">
             {isThinking ? (
               <span className="text-[#5C8B2F] dark:text-[#9CE05A]">{dialogueText}</span>
             ) : (

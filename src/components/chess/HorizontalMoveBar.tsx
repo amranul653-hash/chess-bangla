@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { ArrowLeft, MessageSquare, Radio } from 'lucide-react';
+import { ArrowLeft, MessageSquare, Radio, Settings } from 'lucide-react';
 import { groupMovesForHorizontalBar } from '../../lib/chess/activeGameDialogue';
 import { useApp } from '../../lib/i18n/useTranslation';
 import type { MoveRecord } from '../../types/chess';
@@ -9,6 +9,7 @@ interface HorizontalMoveBarProps {
   viewPly: number | null;
   onSelectPly: (ply: number | null) => void;
   onBackToHub: () => void;
+  onOpenOptions?: () => void;
   onOpenMobileChat?: () => void;
   unreadOrNetworkLabel?: string;
 }
@@ -18,6 +19,7 @@ export const HorizontalMoveBar: React.FC<HorizontalMoveBarProps> = ({
   viewPly,
   onSelectPly,
   onBackToHub,
+  onOpenOptions,
   onOpenMobileChat,
   unreadOrNetworkLabel,
 }) => {
@@ -43,7 +45,7 @@ export const HorizontalMoveBar: React.FC<HorizontalMoveBarProps> = ({
   return (
     <div
       data-testid="horizontal-move-bar"
-      className="h-11 shrink-0 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] px-1.5 flex items-center gap-1.5"
+      className="h-11 md:h-9 shrink-0 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] px-1.5 flex items-center gap-1.5"
     >
       <button
         type="button"
@@ -51,7 +53,7 @@ export const HorizontalMoveBar: React.FC<HorizontalMoveBarProps> = ({
         onClick={onBackToHub}
         aria-label={language === 'bn' ? 'প্লে হাবে ফিরুন' : 'Back to Play Hub'}
         title={language === 'bn' ? 'প্লে হাবে ফিরুন' : 'Back to Play Hub'}
-        className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 shrink-0 transition-colors"
+        className="w-8 h-8 md:w-7 md:h-7 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 shrink-0 transition-colors"
       >
         <ArrowLeft className="w-4 h-4" />
       </button>
@@ -140,6 +142,19 @@ export const HorizontalMoveBar: React.FC<HorizontalMoveBarProps> = ({
         >
           <MessageSquare className="w-3.5 h-3.5 text-[#81B64C]" />
           {unreadOrNetworkLabel && <span>{unreadOrNetworkLabel}</span>}
+        </button>
+      )}
+
+      {onOpenOptions && (
+        <button
+          type="button"
+          data-testid="top-options-btn"
+          onClick={onOpenOptions}
+          aria-label={language === 'bn' ? 'অপশন ও থিম' : 'Options & Themes'}
+          title={language === 'bn' ? 'অপশন ও থিম' : 'Options & Themes'}
+          className="w-8 h-8 md:w-7 md:h-7 rounded-lg flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 shrink-0 transition-colors"
+        >
+          <Settings className="w-4 h-4" />
         </button>
       )}
     </div>

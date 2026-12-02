@@ -226,6 +226,18 @@ export const DashboardPage: React.FC = () => {
           </Link>
         </section>
       </div>
+
+      {/* Mobile Inline Primary Play CTA (no fixed overlay, clean thumb reach) */}
+      <div className="lg:hidden pt-1">
+        <Link
+          to="/play"
+          data-testid="home-mobile-play-cta"
+          className="w-full min-h-[52px] px-6 py-3 rounded-xl bg-[#81B64C] hover:bg-[#8EC457] active:translate-y-[2px] border-b-[4px] border-[#4E7827] text-white font-extrabold text-base tracking-wide shadow-lg flex items-center justify-center gap-2 transition-all"
+        >
+          <Gamepad2 className="w-5 h-5 shrink-0" />
+          <span>{language === 'bn' ? 'খেলা শুরু করুন' : 'Play'}</span>
+        </Link>
+      </div>
     </div>
   );
 };

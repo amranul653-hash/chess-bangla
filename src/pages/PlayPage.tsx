@@ -13,6 +13,7 @@ import {
   RotateCcw,
   SearchCheck,
   Sparkles,
+  Trophy,
   Undo2,
   Users,
   Wifi,
@@ -139,6 +140,7 @@ export const PlayPage: React.FC = () => {
     user,
     effectivePlan,
     setImmersivePlayActive,
+    setLiveBoardContext,
   } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -207,6 +209,7 @@ export const PlayPage: React.FC = () => {
   const [hintText, setHintText] = useState<string | null>(null);
   const [hintSquares, setHintSquares] = useState<{ from: Square; to: Square } | null>(null);
   const [optionsModalOpen, setOptionsModalOpen] = useState(false);
+  const [tournamentsModalOpen, setTournamentsModalOpen] = useState(false);
   const [mobileChatModalOpen, setMobileChatModalOpen] = useState(false);
   const engineRef = useRef<ChessEngineService | null>(null);
 
@@ -345,6 +348,7 @@ export const PlayPage: React.FC = () => {
 
   // LAN game hook
   const [dismissedLanResultKey, setDismissedLanResultKey] = useState<string | null>(null);
+  const [lanConnectedToastVisible, setLanConnectedToastVisible] = useState(false);
   const lanHook = useLanGame(
     (summary) => {
       void persistFinishedGame(
@@ -356,6 +360,17 @@ export const PlayPage: React.FC = () => {
     },
     { enabled: activeTab === 'lan' }
   );
+
+  useEffect(() => {
+    if (activeTab === 'lan' && lanHook.state.status === 'playing' && lanHook.state.moves.length === 0) {
+      setLanConnectedToastVisible(true);
+      const tId = window.setTimeout(() => setLanConnectedToastVisible(false), 5000);
+      return () => window.clearTimeout(tId);
+    }
+    if (lanHook.state.status !== 'playing') {
+      setLanConnectedToastVisible(false);
+    }
+  }, [activeTab, lanHook.state.status, lanHook.state.lanMatchId, lanHook.state.moves.length]);
 
   const finalizeLocalOrComputerGame = useCallback(
     (result: Exclude<GameResult, '*'>, reason: GameResultReason) => {
@@ -721,6 +736,11 @@ export const PlayPage: React.FC = () => {
       : config.timeControlId;
     setCustomClock(config.customClock);
     setTimeControlId(config.timeControlId);
+
+    if (config.mode === 'tournaments') {
+      setTournamentsModalOpen(true);
+      return;
+    }
 
     if (config.mode === 'online') {
       setTimeControlId(serverTc);
@@ -1305,7 +1325,7 @@ export const PlayPage: React.FC = () => {
     return (
       <div
         data-testid={`player-card-${color}`}
-        className={`w-full h-11 shrink-0 flex items-center justify-between gap-2.5 px-3 rounded-xl border transition-colors ${
+        className={`w-full h-11 md:h-[34px] shrink-0 flex items-center justify-between gap-2.5 px-3 rounded-xl border transition-colors ${
           isTurn
             ? 'border-[#81B64C]/70 bg-[#81B64C]/10 dark:bg-[#81B64C]/12'
             : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18]'
@@ -1313,7 +1333,7 @@ export const PlayPage: React.FC = () => {
       >
         <div className="flex items-center gap-2 min-w-0">
           <div
-            className={`w-7 h-7 rounded-lg flex items-center justify-center border font-extrabold text-[11px] shrink-0 ${
+            className={`w-7 h-7 md:w-6 md:h-6 rounded-lg flex items-center justify-center border font-extrabold text-[11px] shrink-0 ${
               color === 'w'
                 ? 'bg-slate-100 text-slate-900 border-slate-300'
                 : 'bg-slate-900 text-slate-100 border-slate-700'
@@ -1348,7 +1368,7 @@ export const PlayPage: React.FC = () => {
 
         <div
           data-testid={`clock-${color}`}
-          className={`px-2.5 py-1 rounded-lg font-mono font-bold text-xs tabular-nums shrink-0 border ${
+          className={`px-2.5 py-1 md:py-0.5 rounded-lg font-mono font-bold text-xs tabular-nums shrink-0 border ${
             isTurn
               ? 'bg-[#81B64C]/20 border-[#81B64C]/60 text-[#3F651C] dark:text-[#9CE05A]'
               : 'bg-slate-100 dark:bg-[#2B2926] border-slate-200 dark:border-white/10 text-slate-600 dark:text-[#C5C2BC]'
@@ -1654,6 +1674,43 @@ export const PlayPage: React.FC = () => {
     return () => setImmersivePlayActive(false);
   }, [showBoardWorkspace, setImmersivePlayActive]);
 
+  useEffect(() => {
+    if (!showBoardWorkspace) {
+      setLiveBoardContext(null);
+      return;
+    }
+    const activePlayerColor: PlayerColor =
+      activeTab === 'computer' || activeTab === 'coach'
+        ? computerColor
+        : activeTab === 'lan'
+        ? lanHook.state.localColor
+        : activeTab === 'online' && onlineMyColor
+        ? onlineMyColor
+        : boardStatus.turn;
+    setLiveBoardContext({
+      fen: activeFen,
+      movesCount: activeMoves.length,
+      playerColor: activePlayerColor,
+      modeLabelBn: activeTab === 'coach' ? 'কোচ মোড' : 'লাইভ বোর্ড',
+      modeLabelEn: activeTab === 'coach' ? 'Coach Mode' : 'Live Match',
+      isLiveBoard: true,
+    });
+  }, [
+    showBoardWorkspace,
+    activeFen,
+    activeMoves.length,
+    activeTab,
+    computerColor,
+    lanHook.state.localColor,
+    onlineMyColor,
+    boardStatus.turn,
+    setLiveBoardContext,
+  ]);
+
+  useEffect(() => {
+    return () => setLiveBoardContext(null);
+  }, [setLiveBoardContext]);
+
   const activeDialogueMode = activeTab === 'hub' ? 'local' : activeTab;
 
   const opponentCustomName =
@@ -1920,7 +1977,8 @@ export const PlayPage: React.FC = () => {
           className="flex-1 min-h-0 h-full overflow-hidden grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch"
         >
           {/* Main Locked Game Stage (Horizontal Move Bar -> Opponent Box -> Centered Board -> Bottom 4 Actions) */}
-          <div className="lg:col-span-7 h-full min-h-0 flex flex-col justify-between gap-2 max-w-[560px] w-full mx-auto overflow-hidden">
+          <div className="lg:col-span-8 h-full min-h-0 flex flex-col items-center justify-center overflow-hidden">
+            <div className="cb-active-stage-column h-full min-h-0 flex flex-col justify-between gap-2 md:gap-1 max-w-[560px] md:max-w-full w-full mx-auto overflow-hidden">
             {/* 1. Top Horizontal Scrollable Move Notation Bar */}
             <HorizontalMoveBar
               moves={activeMoves}
@@ -1931,6 +1989,7 @@ export const PlayPage: React.FC = () => {
                 setActiveTab('hub');
                 setSearchParams({ tc: timeControlId }, { replace: true });
               }}
+              onOpenOptions={() => setOptionsModalOpen(true)}
               onOpenMobileChat={
                 activeTab !== 'saved' ? () => setMobileChatModalOpen(true) : undefined
               }
@@ -1969,15 +2028,22 @@ export const PlayPage: React.FC = () => {
             />
 
             {/* 3. Centered 8x8 Chessboard + Compact Player Strip */}
-            <div
-              className="flex-1 min-h-0 w-full flex flex-col items-center justify-center gap-2 relative overflow-hidden"
-              style={{ containerType: 'size' }}
-            >
+            <div className="cb-board-cq-box flex-1 md:flex-none min-h-0 w-full flex flex-col items-center justify-center gap-2 md:gap-1.5 relative overflow-hidden">
               <FloatingBoardReactions bursts={floatingBursts} />
+              {activeTab === 'lan' && lanConnectedToastVisible && (
+                <div
+                  data-testid="lan-connected-banner"
+                  role="status"
+                  className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-20 px-3.5 py-1.5 rounded-full bg-emerald-600/95 text-white text-xs font-extrabold shadow-lg border border-emerald-300/50 whitespace-nowrap"
+                >
+                  {language === 'bn'
+                    ? `✓ রুম ${lanHook.state.hostingCode || ''}-এ সংযুক্ত হয়েছে!`
+                    : `✓ Connected to Room ${lanHook.state.hostingCode || ''}!`}
+                </div>
+              )}
               <div
                 data-testid="active-board-frame"
-                style={{ width: 'min(100cqw, calc(100cqh - 54px), 540px)' }}
-                className="aspect-square shrink-0"
+                className="cb-active-board-frame aspect-square shrink-0 flex items-center justify-center"
               >
                 <ArenaChessBoard
                   fen={activeFen}
@@ -1996,10 +2062,7 @@ export const PlayPage: React.FC = () => {
                 />
               </div>
 
-              <div
-                style={{ width: 'min(100cqw, calc(100cqh - 54px), 540px)' }}
-                className="shrink-0"
-              >
+              <div className="cb-active-player-strip shrink-0">
                 {renderCompactPlayerBar(bottomColor)}
               </div>
             </div>
@@ -2007,13 +2070,13 @@ export const PlayPage: React.FC = () => {
             {/* 4. Bottom 4-Button Action Toolbar: Options, Resign/Abort, Hint, Undo */}
             <div
               data-testid="bottom-action-toolbar"
-              className="shrink-0 grid grid-cols-4 gap-2 pb-0.5"
+              className="shrink-0 grid grid-cols-4 gap-2 pb-0.5 md:pb-0"
             >
               <button
                 type="button"
                 data-testid="bottom-options-btn"
                 onClick={() => setOptionsModalOpen(true)}
-                className="min-h-[52px] px-2 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] hover:bg-slate-100 dark:hover:bg-[#262421] text-slate-700 dark:text-[#ECEAE4] flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors"
+                className="min-h-[52px] md:min-h-[40px] md:h-10 px-2 md:px-3 py-1.5 md:py-1 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] hover:bg-slate-100 dark:hover:bg-[#262421] text-slate-700 dark:text-[#ECEAE4] flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 text-[11px] md:text-xs font-bold transition-colors"
               >
                 <Menu className="w-4 h-4 shrink-0" />
                 <span className="truncate max-w-full">
@@ -2040,7 +2103,7 @@ export const PlayPage: React.FC = () => {
                       startFreshGame();
                     }
                   }}
-                  className="min-h-[52px] px-2 py-1.5 rounded-xl border border-[#81B64C]/60 bg-[#81B64C]/18 hover:bg-[#81B64C]/28 text-[#3F651C] dark:text-[#9CE05A] flex flex-col items-center justify-center gap-1 text-[11px] font-extrabold transition-colors disabled:opacity-45"
+                  className="min-h-[52px] md:min-h-[40px] md:h-10 px-2 md:px-3 py-1.5 md:py-1 rounded-xl border border-[#81B64C]/60 bg-[#81B64C]/18 hover:bg-[#81B64C]/28 text-[#3F651C] dark:text-[#9CE05A] flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 text-[11px] md:text-xs font-extrabold transition-colors disabled:opacity-45"
                 >
                   <RotateCcw className="w-4 h-4 shrink-0" />
                   <span className="truncate max-w-full">
@@ -2071,7 +2134,7 @@ export const PlayPage: React.FC = () => {
                       setConfirmModal('resign');
                     }
                   }}
-                  className="min-h-[52px] px-2 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] hover:border-rose-500/50 hover:bg-rose-500/10 text-slate-700 dark:text-[#ECEAE4] hover:text-rose-400 flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors disabled:opacity-35"
+                  className="min-h-[52px] md:min-h-[40px] md:h-10 px-2 md:px-3 py-1.5 md:py-1 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] hover:border-rose-500/50 hover:bg-rose-500/10 text-slate-700 dark:text-[#ECEAE4] hover:text-rose-400 flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 text-[11px] md:text-xs font-bold transition-colors disabled:opacity-35"
                 >
                   <Flag className="w-4 h-4 shrink-0" />
                   <span className="truncate max-w-full">
@@ -2085,7 +2148,7 @@ export const PlayPage: React.FC = () => {
                 data-testid="bottom-hint-btn"
                 onClick={handleTabletopHint}
                 disabled={!boardInteractive || isCurrentGameOver}
-                className="min-h-[52px] px-2 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] hover:border-amber-400/50 hover:bg-amber-500/10 text-slate-700 dark:text-[#ECEAE4] hover:text-amber-300 flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors disabled:opacity-35"
+                className="min-h-[52px] md:min-h-[40px] md:h-10 px-2 md:px-3 py-1.5 md:py-1 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] hover:border-amber-400/50 hover:bg-amber-500/10 text-slate-700 dark:text-[#ECEAE4] hover:text-amber-300 flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 text-[11px] md:text-xs font-bold transition-colors disabled:opacity-35"
               >
                 <Lightbulb className="w-4 h-4 shrink-0 text-amber-400" />
                 <span className="truncate max-w-full">
@@ -2098,7 +2161,7 @@ export const PlayPage: React.FC = () => {
                 data-testid="bottom-undo-btn"
                 onClick={handleUndoMove}
                 disabled={!undoTransition.canUndo || computerThinking}
-                className="min-h-[52px] px-2 py-1.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] hover:bg-slate-100 dark:hover:bg-[#262421] text-slate-700 dark:text-[#ECEAE4] flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition-colors disabled:opacity-35"
+                className="min-h-[52px] md:min-h-[40px] md:h-10 px-2 md:px-3 py-1.5 md:py-1 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] hover:bg-slate-100 dark:hover:bg-[#262421] text-slate-700 dark:text-[#ECEAE4] flex flex-col md:flex-row items-center justify-center gap-1 md:gap-2 text-[11px] md:text-xs font-bold transition-colors disabled:opacity-35"
               >
                 <Undo2 className="w-4 h-4 shrink-0" />
                 <span className="truncate max-w-full">
@@ -2106,10 +2169,11 @@ export const PlayPage: React.FC = () => {
                 </span>
               </button>
             </div>
+            </div>
           </div>
 
           {/* Desktop Right Companion Column: Live Status, Alerts, Move History & Match Chat */}
-          <div className="hidden lg:flex lg:col-span-5 h-full min-h-0 flex-col gap-3 overflow-hidden">
+          <div className="hidden lg:flex lg:col-span-4 h-full min-h-0 flex-col gap-3 overflow-hidden">
             <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#1B1A18] space-y-2.5 shrink-0">
               <div className="flex items-center justify-between gap-2">
                 <div
@@ -2146,7 +2210,8 @@ export const PlayPage: React.FC = () => {
                 const meta = getLanConnectionStateMeta(lanHook.state.connectionState);
                 return (
                   <div className="text-[11px] font-semibold text-[#81B64C]">
-                    {language === 'bn' ? meta.bn : meta.en} ({lanHook.state.connectionState})
+                    {language === 'bn' ? meta.bn : meta.en}
+                    {lanHook.state.hostingCode ? ` · #${lanHook.state.hostingCode}` : ''}
                   </div>
                 );
               })()}
@@ -2840,6 +2905,84 @@ export const PlayPage: React.FC = () => {
         onConnectBluetooth={(addr, name) => void lanHook.connectBluetoothDevice(addr, name)}
         onLeave={lanHook.leaveLanRoom}
       />
+
+      {/* Tournaments Quick-Join Modal */}
+      <Modal
+        open={tournamentsModalOpen}
+        onClose={() => setTournamentsModalOpen(false)}
+        title={language === 'bn' ? 'দৈনিক টুর্নামেন্ট' : 'Daily Tournaments'}
+        maxWidthClass="max-w-md"
+      >
+        <div data-testid="tournaments-modal" className="space-y-3">
+          <p className="text-xs text-slate-500 dark:text-slate-300 leading-relaxed">
+            {language === 'bn'
+              ? 'যেকোনো লাইভ অ্যারেনা ইভেন্টে যোগ দিয়ে নির্ধারিত সময়সীমায় রাউন্ড ম্যাচ শুরু করুন।'
+              : 'Join an active arena bracket to start a timed tournament pairing immediately.'}
+          </p>
+
+          {[
+            {
+              id: 'rapid-arena',
+              titleBn: 'বাংলা র‍্যাপিড অ্যারেনা (১০+০)',
+              titleEn: 'Bangla Rapid Arena (10+0)',
+              metaBn: '৩ রাউন্ড · র‍্যাপিড · সহজ–মাঝারি প্রতিপক্ষ',
+              metaEn: '3 Rounds · Rapid · Calibrated Pairing',
+              tc: '10m' as TimeControlId,
+              diff: 'medium' as ComputerDifficulty,
+            },
+            {
+              id: 'dhaka-blitz',
+              titleBn: 'ঢাকা ব্লিৎজ কাপ (৩+০)',
+              titleEn: 'Dhaka Blitz Cup (3+0)',
+              metaBn: '৫ রাউন্ড · দ্রুতগতির ব্লিৎজ',
+              metaEn: '5 Rounds · Fast Blitz Pairing',
+              tc: '3m' as TimeControlId,
+              diff: 'hard' as ComputerDifficulty,
+            },
+            {
+              id: 'club-swiss',
+              titleBn: 'ক্লাব ক্লাসিক্যাল সুইস (১৫|১০)',
+              titleEn: 'Club Classical Swiss (15|10)',
+              metaBn: '৪ রাউন্ড · ইনক্রিমেন্ট সহ',
+              metaEn: '4 Rounds · With +10s Increment',
+              tc: '15_10' as TimeControlId,
+              diff: 'easy' as ComputerDifficulty,
+            },
+          ].map((ev) => (
+            <div
+              key={ev.id}
+              data-testid={`tournament-card-${ev.id}`}
+              className="p-3.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#24221F] flex items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5 text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                  <Trophy className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span className="truncate">{language === 'bn' ? ev.titleBn : ev.titleEn}</span>
+                </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  {language === 'bn' ? ev.metaBn : ev.metaEn}
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid={`tournament-join-${ev.id}`}
+                onClick={() => {
+                  setTournamentsModalOpen(false);
+                  setCustomClock(null);
+                  setComputerDifficulty(ev.diff);
+                  setComputerColor('w');
+                  setActiveTab('computer');
+                  setSearchParams({ mode: 'computer', tc: ev.tc }, { replace: true });
+                  startFreshGame(ev.tc, 'computer', null, 'w', ev.diff);
+                }}
+                className="cb-btn-green px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-extrabold whitespace-nowrap shrink-0"
+              >
+                {language === 'bn' ? 'যোগ দিন' : 'Join'}
+              </button>
+            </div>
+          ))}
+        </div>
+      </Modal>
 
       {/* Post-Game Review Modal */}
       <GameReviewModal

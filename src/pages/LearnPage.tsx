@@ -41,8 +41,8 @@ export const LearnPage: React.FC = () => {
   const [activeSection, setActiveSection] = useState<LearnSectionTab>(() => {
     const tab = searchParams.get('tab');
     if (tab === 'endgames') return 'endgames';
-    if (tab === 'lessons' || tab === 'course') return 'lessons';
-    return 'pieces';
+    if (tab === 'pieces') return 'pieces';
+    return 'lessons';
   });
   const [activePieceId, setActivePieceId] = useState<PieceMiniGameId>('pawn');
   const [displayMode, setDisplayMode] = useState<CourseDisplayMode>('path');
@@ -58,6 +58,8 @@ export const LearnPage: React.FC = () => {
     const tab = searchParams.get('tab');
     if (tab === 'endgames') {
       setActiveSection('endgames');
+    } else if (tab === 'pieces') {
+      setActiveSection('pieces');
     } else if (tab === 'lessons' || tab === 'course') {
       setActiveSection('lessons');
     }
@@ -148,11 +150,17 @@ export const LearnPage: React.FC = () => {
     }
   };
 
+  const isLessonLockedView = activeSection === 'lessons' && Boolean(activeLesson);
+  const isCompactRoadmapHeader =
+    activeSection === 'lessons' && displayMode === 'path' && !activeLesson;
+
   return (
-    <div className="space-y-4">
-      {/* Hero Banner */}
-      <section className="rounded-2xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-white dark:bg-[#302E2B] p-4 sm:p-5">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <div className={isLessonLockedView ? 'h-full min-h-0 flex flex-col' : 'space-y-3'}>
+      {/* Hero Banner (compact in Roadmap mode, hidden during locked active lesson workspace) */}
+      {!isLessonLockedView && (
+      <section className={`rounded-2xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-white dark:bg-[#302E2B] ${isCompactRoadmapHeader ? 'p-2.5 sm:p-3.5' : 'p-4 sm:p-5'}`}>
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {!isCompactRoadmapHeader && (
           <div className="max-w-2xl space-y-2">
             <div className="inline-flex items-center gap-2 text-xs font-bold text-[#5C8B2F] dark:text-[#81B64C]">
               <BookOpen className="w-4 h-4" />
@@ -173,6 +181,7 @@ export const LearnPage: React.FC = () => {
                 : 'Step through Lessons 1, 2, 3… with interactive move-by-move board drills for pieces, rules, and tactics.'}
             </p>
           </div>
+          )}
 
           {/* Section Switcher: Piece Mini-Game vs Course (1-26) vs Endgame Scenarios */}
           <div
@@ -245,8 +254,8 @@ export const LearnPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Track Filter + Path/List Display Mode Toggle */}
-        {activeSection === 'lessons' && !activeLesson && (
+        {/* Track Filter + Path/List Display Mode Toggle (hidden in compact roadmap mode; list button lives inside roadmap dock) */}
+        {activeSection === 'lessons' && !activeLesson && !isCompactRoadmapHeader && (
           <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               {(
@@ -311,6 +320,7 @@ export const LearnPage: React.FC = () => {
           </div>
         )}
       </section>
+      )}
 
       {/* Piece Mini-Game OR Active Lesson OR Winding Path Map OR Card Grid OR Endgame Scenarios */}
       {activeSection === 'pieces' ? (
@@ -343,6 +353,7 @@ export const LearnPage: React.FC = () => {
             language={language}
             pieceTheme={settings.pieceTheme}
             onSelectLesson={(lesson) => setActiveLesson(lesson)}
+            onToggleListView={() => setDisplayMode('list')}
           />
         ) : (
           <section

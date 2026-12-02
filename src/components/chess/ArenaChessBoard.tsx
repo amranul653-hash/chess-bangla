@@ -730,6 +730,7 @@ export const ArenaChessBoard: React.FC<ArenaChessBoardProps> = ({
                     return (
                       <motion.div
                         key={p.id}
+                        initial={false}
                         animate={{
                           left: `${col * 12.5}%`,
                           top: `${row * 12.5}%`,

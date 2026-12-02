@@ -13,6 +13,7 @@ import {
   Handshake,
   SlidersHorizontal,
   Sparkles,
+  Trophy,
   Users,
   Wifi,
 } from 'lucide-react';
@@ -25,7 +26,7 @@ import {
 } from '../../lib/chess/customTimeControl';
 import { useApp } from '../../lib/i18n/useTranslation';
 
-export type PlayHubLaunchMode = 'online' | 'lan' | 'computer' | 'coach' | 'local';
+export type PlayHubLaunchMode = 'online' | 'lan' | 'computer' | 'coach' | 'local' | 'tournaments';
 
 export interface PlayHubLaunchConfig {
   mode: PlayHubLaunchMode;
@@ -258,6 +259,17 @@ export const PlayHubFlow: React.FC<PlayHubFlowProps> = ({
 
       {/* Step B: Stacked Mode Options matching New Game visual layout */}
       <section data-testid="play-step-b" className="space-y-2.5 pt-1">
+        {/* Tournaments */}
+        <button
+          type="button"
+          data-testid="mode-launch-tournaments"
+          onClick={() => launch('tournaments')}
+          className="w-full min-h-[52px] px-4 py-3 rounded-xl bg-slate-100 dark:bg-[#2B2926] hover:bg-slate-200/80 dark:hover:bg-[#35322E] border border-slate-200 dark:border-white/10 flex items-center justify-center gap-3 text-[15px] font-bold text-slate-900 dark:text-white transition-colors"
+        >
+          <Trophy className="w-5 h-5 text-amber-400 shrink-0" />
+          <span>{language === 'bn' ? 'টুর্নামেন্ট' : 'Tournaments'}</span>
+        </button>
+
         {/* Online Match / Play a Friend (LIVE 1v1) */}
         <button
           type="button"
@@ -267,7 +279,7 @@ export const PlayHubFlow: React.FC<PlayHubFlowProps> = ({
         >
           <Globe className="w-5 h-5 text-cyan-400 shrink-0" />
           <span>
-            {language === 'bn' ? 'অনলাইন ম্যাচ / বন্ধুর সাথে খেলুন' : 'Play a Friend · Online 1v1'}
+            {language === 'bn' ? 'বন্ধুর সাথে খেলুন (অনলাইন)' : 'Play a Friend'}
           </span>
         </button>
 

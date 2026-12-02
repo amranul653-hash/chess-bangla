@@ -7,6 +7,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { PlayPage } from './pages/PlayPage';
 import { LearnPage } from './pages/LearnPage';
 import { PuzzlesPage } from './pages/PuzzlesPage';
+import { WatchPage } from './pages/WatchPage';
 import { ProgressPage } from './pages/ProgressPage';
 import { PremiumPage } from './pages/PremiumPage';
 import { SettingsPage } from './pages/SettingsPage';
@@ -82,6 +83,7 @@ function AppContent() {
           <Route path="/play" element={<PlayPage />} />
           <Route path="/learn" element={<LearnPage />} />
           <Route path="/puzzles" element={<PuzzlesPage />} />
+          <Route path="/watch" element={<WatchPage />} />
           <Route path="/progress" element={<ProgressPage />} />
           <Route path="/premium" element={<PremiumPage />} />
           <Route path="/settings" element={<SettingsPage />} />

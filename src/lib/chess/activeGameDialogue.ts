@@ -241,6 +241,11 @@ export function buildOpponentDialogue(ctx: DialogueContext): string {
         ? 'সংরক্ষিত ম্যাচের চালগুলো ওপরে ট্যাপ করে দেখুন।'
         : 'Tap any move above to step through this saved match.';
     }
+    if (mode === 'lan') {
+      return language === 'bn'
+        ? `রুমে সংযুক্ত হয়েছে! ${personaName}-এর সাথে ১ বনাম ১ ম্যাচ শুরু!`
+        : `Connected to Room! Live 1v1 match vs ${personaName}.`;
+    }
     return language === 'bn'
       ? `${personaName}-এর সাথে লাইভ ম্যাচ চলছে। শুভকামনা!`
       : `Live match against ${personaName}. Good luck!`;

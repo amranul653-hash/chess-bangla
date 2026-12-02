@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { Lightbulb, Loader2, SearchCheck, Sparkles } from 'lucide-react';
+import { Lightbulb, SearchCheck, Sparkles } from 'lucide-react';
 import { useApp } from '../../lib/i18n/useTranslation';
-import { pickSmartMoveHint } from '../../lib/chess/moveHint';
+import { answerCoachQuestion } from '../../lib/chess/offlineCoach';
 import type { MoveRecord, PlayerColor } from '../../types/chess';
 
 interface LiveCoachTacticalPanelProps {
@@ -21,63 +21,23 @@ export const LiveCoachTacticalPanel: React.FC<LiveCoachTacticalPanelProps> = ({
   onRequestHint,
   onOpenFullReview,
 }) => {
-  const { language, user } = useApp();
-  const [loading, setLoading] = useState(false);
+  const { language, setCoachOpen } = useApp();
   const [advice, setAdvice] = useState<string | null>(null);
   const [adviceMoveCount, setAdviceMoveCount] = useState<number>(-1);
 
-  const handleAnalyzePosition = async () => {
-    if (loading) return;
-    setLoading(true);
-    const recentSan = moves
-      .slice(-10)
-      .map((m) => `${Math.ceil(m.ply / 2)}${m.color === 'w' ? '.' : '...'} ${m.san}`)
-      .join(' ');
-    const sideLabel = playerColor === 'w' ? 'White' : 'Black';
-    const prompt =
-      language === 'bn'
-        ? `আমি ${sideLabel} হিসেবে খেলছি। বর্তমান অবস্থান (FEN: ${fen}) এবং সাম্প্রতিক চাল (${recentSan || 'শুরু'}) বিশ্লেষণ করে ৩টি ছোট পয়েন্টে কৌশলগত পরামর্শ ও হুমকি কী তা বলুন।`
-        : `I am playing as ${sideLabel}. Analyze this chess position (FEN: ${fen}, recent moves: ${recentSan || 'Opening'}) in 3 concise tactical bullets covering threats and best plan.`;
-
-    try {
-      const res = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          roleId: 'analysis',
-          language,
-          history: [],
-          message: prompt,
-          playerName: user.isGuest ? undefined : user.displayName,
-        }),
-      });
-      const data = (await res.json()) as { reply?: string };
-      if (res.ok && data.reply) {
-        setAdvice(data.reply);
-        setAdviceMoveCount(moves.length);
-        setLoading(false);
-        return;
-      }
-    } catch {
-      // Fallback below
-    }
-
-    const hint = pickSmartMoveHint(fen);
-    if (hint) {
-      setAdvice(
-        language === 'bn'
-          ? `প্রস্তাবিত চাল: ${hint.san} (${hint.from} → ${hint.to})। কেন্দ্র নিয়ন্ত্রণ ও রাজার নিরাপত্তার দিকে খেয়াল রাখুন।`
-          : `Suggested candidate: ${hint.san} (${hint.from} → ${hint.to}). Focus on piece activity, undefended targets, and King safety.`
-      );
-    } else {
-      setAdvice(
-        language === 'bn'
-          ? 'প্রতিপক্ষের শেষ চালটি কেন দেওয়া হলো তা পরীক্ষা করুন এবং সব অরক্ষিত গুটি সুরক্ষিত রাখুন।'
-          : 'Check why your opponent played their last move and verify all pieces are defended.'
-      );
-    }
+  const handleAnalyzePosition = () => {
+    const posSummary = answerCoachQuestion(
+      language === 'bn' ? 'বর্তমান পজিশন কেমন?' : 'How is the current position?',
+      { fen, movesCount: moves.length, playerColor, isLiveBoard: true },
+      language
+    );
+    const threatSummary = answerCoachQuestion(
+      language === 'bn' ? 'আমার কোন গুটি বিপদে আছে?' : 'Which piece is in danger?',
+      { fen, movesCount: moves.length, playerColor, isLiveBoard: true },
+      language
+    );
+    setAdvice(`${posSummary}\n${threatSummary}`.replace(/\*\*|\*/g, ''));
     setAdviceMoveCount(moves.length);
-    setLoading(false);
   };
 
   return (
@@ -89,7 +49,7 @@ export const LiveCoachTacticalPanel: React.FC<LiveCoachTacticalPanelProps> = ({
         <div className="flex items-center gap-2">
           <Sparkles className="w-4 h-4 text-amber-400 shrink-0" />
           <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-            {language === 'bn' ? 'লাইভ চেস কোচ (AI ট্যাকটিক্যাল রিভিউ)' : 'Live Chess Coach · AI Tactical Review'}
+            {language === 'bn' ? 'লাইভ কোচ আরিফ (অফলাইন বিশ্লেষণ)' : 'Live Coach Arif · Offline Analysis'}
           </h3>
         </div>
         <span className="text-[11px] font-semibold text-amber-400 tabular-nums">
@@ -97,12 +57,12 @@ export const LiveCoachTacticalPanel: React.FC<LiveCoachTacticalPanelProps> = ({
         </span>
       </div>
 
-      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
         {advice
           ? advice
           : language === 'bn'
-          ? 'যেকোনো চালে বোর্ডের হুমকি, সেরা পরিকল্পনা ও ভুল সংশোধনের জন্য কোচকে জিজ্ঞাসা করুন।'
-          : 'Ask the AI Coach at any point for live tactical threats, candidate plans, or best move hints.'}
+          ? 'যেকোনো চালে বোর্ডের হুমকি, ম্যাটেরিয়াল ও সেরা পরিকল্পনা সরাসরি অফলাইনে বিশ্লেষণ করুন।'
+          : 'Analyze threats, material balance, and tactical plans directly offline using chess.js.'}
       </p>
 
       {advice && adviceMoveCount !== moves.length && (
@@ -117,15 +77,10 @@ export const LiveCoachTacticalPanel: React.FC<LiveCoachTacticalPanelProps> = ({
         <button
           type="button"
           data-testid="coach-analyze-position-btn"
-          disabled={loading}
-          onClick={() => void handleAnalyzePosition()}
-          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-colors disabled:opacity-60 whitespace-nowrap"
+          onClick={handleAnalyzePosition}
+          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition-colors whitespace-nowrap"
         >
-          {loading ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-          ) : (
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-          )}
+          <Sparkles className="w-3.5 h-3.5 shrink-0" />
           <span>
             {language === 'bn' ? 'অবস্থান বিশ্লেষণ করুন' : 'Analyze Position'}
           </span>
@@ -140,6 +95,14 @@ export const LiveCoachTacticalPanel: React.FC<LiveCoachTacticalPanelProps> = ({
         >
           <Lightbulb className="w-3.5 h-3.5 shrink-0" />
           <span>{language === 'bn' ? 'সেরা চাল ইঙ্গিত' : 'Move Hint'}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCoachOpen(true)}
+          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl border border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10 font-bold text-xs transition-colors whitespace-nowrap"
+        >
+          <span>{language === 'bn' ? 'কোচ আরিফের সাথে চ্যাট' : 'Ask Coach Arif'}</span>
         </button>
 
         {onOpenFullReview && (

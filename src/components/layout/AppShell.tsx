@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import {
   BarChart3,
+  Binoculars,
   BookOpen,
   Crown,
   Gamepad2,
@@ -11,6 +12,7 @@ import {
   Loader2,
   LogOut,
   Menu,
+  MessageSquare,
   Moon,
   Puzzle,
   Settings,
@@ -42,19 +44,28 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     authError,
     clearAuthError,
     immersivePlayActive,
+    setCoachOpen,
   } = useApp();
   const location = useLocation();
-  const isImmersiveGame = immersivePlayActive && location.pathname.startsWith('/play');
+  const isImmersiveGame = immersivePlayActive;
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   const navItems = [
     { to: '/', label: t.nav.home, icon: Home },
     { to: '/play', label: t.nav.play, icon: Gamepad2 },
-    { to: '/learn', label: t.nav.learn, icon: BookOpen },
     { to: '/puzzles', label: t.nav.puzzles, icon: Puzzle },
+    { to: '/learn', label: t.nav.learn, icon: BookOpen },
+    { to: '/watch', label: t.nav.watch, icon: Binoculars },
     { to: '/progress', label: t.nav.progress, icon: BarChart3 },
     { to: '/premium', label: t.nav.premium, icon: Crown },
     { to: '/settings', label: t.nav.settings, icon: Settings },
+  ];
+
+  const mobileBottomTabs = [
+    { to: '/', label: t.nav.home, icon: Home, testId: 'bottom-nav-home' },
+    { to: '/puzzles', label: t.nav.puzzles, icon: Puzzle, testId: 'bottom-nav-puzzles' },
+    { to: '/learn', label: t.nav.learn, icon: BookOpen, testId: 'bottom-nav-learn' },
+    { to: '/watch', label: t.nav.watch, icon: Binoculars, testId: 'bottom-nav-watch' },
   ];
 
   const getPageTitle = () => {
@@ -63,6 +74,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     if (p.startsWith('/play')) return t.play.title;
     if (p.startsWith('/learn')) return t.nav.learn;
     if (p.startsWith('/puzzles')) return t.puzzles.title;
+    if (p.startsWith('/watch')) return t.nav.watch;
     if (p.startsWith('/progress')) return t.nav.progress;
     if (p.startsWith('/premium')) return t.nav.premium;
     if (p.startsWith('/settings')) return t.nav.settings;
@@ -240,8 +252,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col lg:pl-64 min-w-0">
         {/* Top Header */}
-        <header className="sticky top-0 z-20 h-16 px-4 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 border-b border-slate-200 dark:border-slate-800/80 bg-white/95 dark:bg-[#080E1A]/95 backdrop-blur-sm">
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+        <header
+          className={`sticky top-0 z-20 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 border-b border-slate-200 dark:border-slate-800/80 bg-white/95 dark:bg-[#080E1A]/95 backdrop-blur-sm ${
+            isImmersiveGame ? 'h-14 md:h-10' : 'h-14 lg:h-16'
+          }`}
+        >
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
@@ -251,14 +267,30 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               <Menu className="w-5 h-5" />
             </button>
             <Link to="/" className="lg:hidden flex items-center gap-2 shrink-0">
-              <BrandMark size={30} />
+              <BrandMark size={28} />
             </Link>
-            <h1 className="text-base sm:text-lg font-bold tracking-tight truncate">
+            <h1
+              className={`text-base sm:text-lg font-bold tracking-tight truncate ${
+                isImmersiveGame ? 'hidden sm:block' : ''
+              }`}
+            >
               {getPageTitle()}
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {isImmersiveGame && (
+              <button
+                type="button"
+                data-testid="mobile-header-coach-btn"
+                onClick={() => setCoachOpen(true)}
+                aria-label={language === 'bn' ? 'দাবার কোচ খুলুন' : 'Open Chess Coach'}
+                className="lg:hidden inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] sm:text-xs font-extrabold shadow-sm transition-colors whitespace-nowrap"
+              >
+                <MessageSquare className="w-3.5 h-3.5 shrink-0" />
+                <span>{language === 'bn' ? 'দাবার কোচ' : 'Coach'}</span>
+              </button>
+            )}
             <PWAInstallButton />
             <button
               type="button"
@@ -341,8 +373,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         <main
           className={
             isImmersiveGame
-              ? 'flex-1 w-full max-w-[1280px] mx-auto px-2.5 sm:px-6 py-2 h-[calc(100dvh-4rem)] overflow-hidden flex flex-col'
-              : 'flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 py-6 pb-10 lg:pb-8'
+              ? 'flex-1 w-full max-w-[1380px] mx-auto px-2.5 sm:px-5 py-2 md:py-1 h-[calc(100dvh-3.5rem)] md:h-[calc(100dvh-2.5rem)] overflow-hidden flex flex-col'
+              : 'flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 py-5 pb-24 lg:pb-8'
           }
         >
           {authError && (
@@ -364,9 +396,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           {children}
         </main>
 
-        {/* Footer (hidden during locked active gameplay) */}
+        {/* Footer (hidden during locked active gameplay/lessons/puzzles) */}
         {!isImmersiveGame && (
-          <footer className="border-t border-slate-200 dark:border-slate-800/80 px-6 py-5 pb-56 lg:pb-5 text-xs text-slate-500 dark:text-slate-400">
+          <footer className="border-t border-slate-200 dark:border-slate-800/80 px-6 py-5 pb-24 lg:pb-5 text-xs text-slate-500 dark:text-slate-400">
           <div className="max-w-[1280px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="font-medium">{t.footerCredit}</div>
             <div className="flex flex-wrap items-center gap-4">
@@ -391,47 +423,48 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         )}
       </div>
 
-      {/* Mobile Prominent 3D Tactile Green Play Button above Bottom Nav */}
-      {!location.pathname.startsWith('/play') && !location.pathname.startsWith('/learn') && (
-        <Link
-          to="/play"
-          data-testid="mobile-floating-play-btn"
-          className="lg:hidden fixed bottom-[7.25rem] inset-x-0 mx-3 z-30 h-[52px] rounded-xl bg-[#81B64C] hover:bg-[#8EC457] active:translate-y-[2px] border-b-[4px] border-[#4E7827] active:border-b-[2px] shadow-[0_8px_22px_rgba(0,0,0,0.48)] flex items-center justify-center text-white font-extrabold text-lg tracking-wide transition-all"
-        >
-          {language === 'bn' ? 'খেলুন' : 'Play'}
-        </Link>
-      )}
-
-      {/* Mobile Bottom Navigation (hidden during active game so bottom action bar stays unobstructed) */}
+      {/* Mobile Bottom Navigation: Home, Puzzles, Learn, Watch, More */}
       {!isImmersiveGame && (
         <nav
           aria-label="Mobile quick navigation"
           data-testid="mobile-bottom-nav"
-          className="lg:hidden fixed bottom-10 inset-x-0 mx-3 z-30 h-16 rounded-2xl border border-slate-200/90 dark:border-slate-700/80 bg-white/90 dark:bg-[#0B1220]/90 backdrop-blur-xl shadow-[0_14px_34px_rgba(0,0,0,0.45)] grid grid-cols-4 px-1"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[58px] border-t border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#1B1A18]/95 backdrop-blur-xl shadow-[0_-8px_24px_rgba(0,0,0,0.28)] grid grid-cols-5 px-1"
         >
-        {navItems
-          .filter((item) => item.to !== '/play')
-          .slice(0, 4)
-          .map((item) => {
+          {mobileBottomTabs.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
                 key={item.to}
                 to={item.to}
                 end={item.to === '/'}
+                data-testid={item.testId}
                 className={({ isActive }) =>
-                  `flex flex-col items-center justify-center gap-1 rounded-xl my-1 min-h-[44px] text-[11px] font-semibold transition-colors ${
+                  `flex flex-col items-center justify-center gap-0.5 rounded-xl my-1 min-h-[44px] text-[10px] font-bold transition-colors ${
                     isActive
-                      ? 'text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                      ? 'text-[#5C8B2F] dark:text-[#81B64C] bg-[#81B64C]/12'
+                      : 'text-slate-500 dark:text-[#9E9B95] hover:text-slate-900 dark:hover:text-white'
                   }`
                 }
               >
-                <Icon className="w-4 h-4" />
-                <span className="truncate max-w-[74px]">{item.label}</span>
+                <Icon className="w-5 h-5 shrink-0" />
+                <span className="truncate max-w-[64px]">{item.label}</span>
               </NavLink>
             );
           })}
+          <button
+            type="button"
+            data-testid="bottom-nav-more-btn"
+            aria-expanded={mobileDrawerOpen}
+            onClick={() => setMobileDrawerOpen(true)}
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl my-1 min-h-[44px] text-[10px] font-bold transition-colors ${
+              mobileDrawerOpen
+                ? 'text-[#5C8B2F] dark:text-[#81B64C] bg-[#81B64C]/12'
+                : 'text-slate-500 dark:text-[#9E9B95] hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Menu className="w-5 h-5 shrink-0" />
+            <span className="truncate max-w-[64px]">{t.nav.more}</span>
+          </button>
         </nav>
       )}
 
@@ -459,7 +492,13 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               </button>
             </div>
             <div className="flex-1 py-4 space-y-1 overflow-y-auto">
-              {[...navItems, { to: '/about', label: t.nav.about, icon: Info }].map((item) => {
+              {[
+                ...navItems,
+                { to: '/learn?tab=endgames', label: language === 'bn' ? 'এন্ডগেমস' : 'Endgames', icon: Crown },
+                { to: '/play?mode=saved', label: language === 'bn' ? 'সংরক্ষিত খেলা' : 'Saved Games', icon: Gamepad2 },
+                { to: '/about', label: t.nav.about, icon: Info },
+                ...(user.role === 'admin' ? [{ to: '/admin', label: t.nav.admin, icon: ShieldCheck }] : []),
+              ].map((item) => {
                 const Icon = item.icon;
                 return (
                   <NavLink
@@ -468,14 +507,14 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                     end={item.to === '/'}
                     onClick={() => setMobileDrawerOpen(false)}
                     className={({ isActive }) =>
-                      `flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold ${
+                      `flex items-center gap-3 px-3.5 py-2.5 min-h-[44px] rounded-xl text-sm font-semibold ${
                         isActive
-                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                          : 'text-slate-700 dark:text-slate-300'
+                          ? 'bg-[#81B64C]/18 text-[#5C8B2F] dark:text-[#81B64C]'
+                          : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5'
                       }`
                     }
                   >
-                    <Icon className="w-4 h-4" />
+                    <Icon className="w-4 h-4 shrink-0" />
                     <span>{item.label}</span>
                   </NavLink>
                 );

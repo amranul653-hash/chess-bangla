@@ -230,7 +230,31 @@ export function broadcastLanMatchState(match: LanMatchRoom): void {
   }
 }
 
-function generateUniqueHostCode(): string {
+export function getLanHostSessionSnapshot(
+  rawCode: string,
+  port = 3000
+): {
+  host: DiscoverableLanHost;
+  status: LanHostStatus;
+  pendingJoiner: LanPendingJoiner | null;
+  match: LanMatchRoom | null;
+} | null {
+  const code = normalizeLanHostCode(rawCode);
+  const session = code ? lanHosts.get(code) : undefined;
+  if (!session) return null;
+  const match = session.matchId ? lanMatches.get(session.matchId) ?? null : null;
+  return {
+    host: toDiscoverableLanHost(session, port),
+    status: session.status,
+    pendingJoiner: session.pendingJoiner,
+    match,
+  };
+}
+
+function generateUniqueHostCode(requestedCode?: string): string {
+  if (requestedCode && /^\d{4}$/.test(requestedCode) && !lanHosts.has(requestedCode)) {
+    return requestedCode;
+  }
   for (let i = 0; i < 40; i += 1) {
     const candidate = generateFourDigitRoomCode();
     if (!lanHosts.has(candidate)) return candidate;
@@ -246,6 +270,7 @@ export function createLanHostSession(params: {
   hostPlayerId: string;
   hostName: string;
   timeControlId: TimeControlId;
+  requestedCode?: string;
 }): LanHostSession {
   // Clean up any prior idle host owned by this same playerId
   for (const [existingCode, existing] of lanHosts.entries()) {
@@ -255,7 +280,7 @@ export function createLanHostSession(params: {
     }
   }
 
-  const code = generateUniqueHostCode();
+  const code = generateUniqueHostCode(params.requestedCode);
   const now = Date.now();
   const session: LanHostSession = {
     code,

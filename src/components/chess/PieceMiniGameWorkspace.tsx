@@ -285,7 +285,7 @@ export const PieceMiniGameWorkspace: React.FC<PieceMiniGameWorkspaceProps> = ({
           {/* Left Zone: Board + Controls + Instant Feedback / Completion */}
           <div className="lg:col-span-7 space-y-3">
             {/* Compact Status Header Above Board */}
-            <div className="flex flex-wrap items-center justify-between gap-2 max-w-[420px] mx-auto lg:mx-0">
+            <div className="flex flex-wrap items-center justify-between gap-2 max-w-[420px] md:max-w-[540px] xl:max-w-[560px] mx-auto lg:mx-0">
               <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-slate-800 dark:text-white tabular-nums">
                 <Star className="w-4 h-4 text-amber-400 fill-amber-400 shrink-0" />
                 <span data-testid="minigame-target-counter">
@@ -352,7 +352,7 @@ export const PieceMiniGameWorkspace: React.FC<PieceMiniGameWorkspaceProps> = ({
               <div
                 data-testid="minigame-completion-banner"
                 role="status"
-                className="max-w-[420px] mx-auto lg:mx-0 rounded-2xl border border-[#81B64C] bg-[#81B64C]/18 dark:bg-[#233118] p-4 space-y-3"
+                className="max-w-[420px] md:max-w-[540px] xl:max-w-[560px] mx-auto lg:mx-0 rounded-2xl border border-[#81B64C] bg-[#81B64C]/18 dark:bg-[#233118] p-4 space-y-3"
               >
                 <div className="flex items-start gap-3">
                   <div className="w-10 h-10 rounded-xl bg-[#81B64C] text-[#121C08] flex items-center justify-center shrink-0">
@@ -404,7 +404,7 @@ export const PieceMiniGameWorkspace: React.FC<PieceMiniGameWorkspaceProps> = ({
               <div
                 data-testid="minigame-feedback-banner"
                 role="status"
-                className={`max-w-[420px] mx-auto lg:mx-0 rounded-xl border p-3.5 flex items-start gap-2.5 text-xs sm:text-sm font-semibold ${
+                className={`max-w-[420px] md:max-w-[540px] xl:max-w-[560px] mx-auto lg:mx-0 rounded-xl border p-3.5 flex items-start gap-2.5 text-xs sm:text-sm font-semibold ${
                   feedback.kind === 'error'
                     ? 'border-rose-500/45 bg-rose-500/12 text-rose-700 dark:text-rose-300'
                     : feedback.kind === 'warning'
@@ -439,7 +439,7 @@ export const PieceMiniGameWorkspace: React.FC<PieceMiniGameWorkspaceProps> = ({
             {!state.completed && !feedback && (
               <div
                 data-testid="minigame-tap-prompt"
-                className="max-w-[420px] mx-auto lg:mx-0 rounded-xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-[#F7F6F2] dark:bg-[#262421] px-3.5 py-2.5 text-xs font-medium text-slate-600 dark:text-[#C5C2BC]"
+                className="max-w-[420px] md:max-w-[540px] xl:max-w-[560px] mx-auto lg:mx-0 rounded-xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-[#F7F6F2] dark:bg-[#262421] px-3.5 py-2.5 text-xs font-medium text-slate-600 dark:text-[#C5C2BC]"
               >
                 {selected
                   ? language === 'bn'

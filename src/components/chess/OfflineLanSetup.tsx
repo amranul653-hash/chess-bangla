@@ -77,12 +77,32 @@ const LAN_ERRORS: Record<string, { bn: string; en: string }> = {
     en: 'Enter a valid 4-digit room code (e.g. 4892) or local IP address.',
   },
   HOST_NOT_FOUND: {
-    bn: 'এই ৪ সংখ্যার রুম কোডে কোনো সক্রিয় হোস্ট পাওয়া যায়নি। কোডটি যাচাই করুন।',
+    bn: 'এই ৪ সংখ্যার রুম কোডে কোনো সক্রিয় রুম পাওয়া যায়নি। কোডটি যাচাই করে আবার চেষ্টা করুন।',
     en: 'No active room found for that 4-digit code. Please double-check the code.',
   },
   'Host match not found': {
-    bn: 'এই ৪ সংখ্যার রুম কোডে কোনো সক্রিয় হোস্ট পাওয়া যায়নি। কোডটি যাচাই করুন।',
+    bn: 'এই ৪ সংখ্যার রুম কোডে কোনো সক্রিয় রুম পাওয়া যায়নি। কোডটি যাচাই করে আবার চেষ্টা করুন।',
     en: 'No active room found for that 4-digit code. Please double-check the code.',
+  },
+  'Cannot join your own hosted match from the same session': {
+    bn: 'একই ব্রাউজার সেশন থেকে নিজের তৈরি করা রুমে যোগ দেওয়া যাবে না। অন্য ফোন বা নতুন ট্যাবে কোডটি দিন।',
+    en: 'Cannot join your own room from the same browser session. Open on another device or tab.',
+  },
+  'This hosted match is already in progress': {
+    bn: 'এই রুমের খেলা ইতিমধ্যে শুরু হয়ে গেছে। অনুগ্রহ করে নতুন ৪ সংখ্যার কোড ব্যবহার করুন।',
+    en: 'This room is already in progress. Ask the host for a new 4-digit code.',
+  },
+  'Host is already reviewing another join request': {
+    bn: 'হোস্ট ইতিমধ্যে অন্য একটি অনুরোধ যাচাই করছে। একটু পরে চেষ্টা করুন।',
+    en: 'Host is already reviewing another request. Please try again shortly.',
+  },
+  JOIN_REQUEST_FAILED: {
+    bn: 'রুমে যোগ দেওয়া যায়নি। ৪ সংখ্যার কোড ও নেটওয়ার্ক সংযোগ যাচাই করুন।',
+    en: 'Could not join the room. Check the 4-digit code and network connection.',
+  },
+  HOST_FAILED: {
+    bn: 'রুম তৈরি করা যায়নি। আবার চেষ্টা করুন।',
+    en: 'Could not create room. Please try again.',
   },
   HOST_UNREACHABLE: {
     bn: 'এই লোকাল IP-তে কোনো হোস্ট পাওয়া যায়নি। উভয়ে একই Wi-Fi/হটস্পটে আছেন কিনা দেখুন।',
@@ -233,7 +253,8 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
     const cleaned = requireValidName();
     if (!cleaned) return;
     const raw = joinTargetInput.trim();
-    if (!raw) {
+    const looksLikeIpOrUrl = /^https?:\/\//i.test(raw) || raw.includes('.') || raw.includes(':');
+    if (!raw || (!looksLikeIpOrUrl && !/^\d{4}$/.test(raw.replace(/^CB[-_:\s]*/i, '')))) {
       setLocalError('INVALID_ROOM_CODE');
       return;
     }
@@ -277,14 +298,14 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
         : LAN_ERRORS[activeErrorKey].en
       : activeErrorKey;
 
-  const isRoomHosting =
-    (lan.transportMode === 'local_ws' || lan.transportMode === 'webrtc') &&
-    lan.role === 'host' &&
-    lan.status === 'pairing';
-  const isGuestConnecting =
-    (lan.transportMode === 'local_ws' || lan.transportMode === 'webrtc') &&
-    lan.role === 'guest' &&
-    lan.status === 'pairing';
+  const isRelayTransport =
+    lan.transportMode === 'local_ws' ||
+    lan.transportMode === 'supabase_relay' ||
+    lan.transportMode === 'local_storage' ||
+    lan.transportMode === 'webrtc';
+  const isRoomHosting = isRelayTransport && lan.role === 'host' && lan.status === 'pairing';
+  const isGuestConnecting = isRelayTransport && lan.role === 'guest' && lan.status === 'pairing';
+  const isRoomConnected = isRelayTransport && lan.connectionState === 'connected';
 
   const primaryHostUrl =
     lan.hostingUrls[0] ||
@@ -633,6 +654,21 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
               </div>
             )}
 
+            {isRoomConnected && (
+              <div
+                data-testid="lan-setup-connected-banner"
+                role="status"
+                className="p-4 rounded-xl border-2 border-emerald-500/60 bg-emerald-500/15 flex items-center gap-3 text-emerald-600 dark:text-emerald-300"
+              >
+                <Check className="w-5 h-5 shrink-0" />
+                <div className="text-sm font-extrabold">
+                  {language === 'bn'
+                    ? `রুম ${lan.hostingCode || ''}-এ সংযুক্ত হয়েছে!`
+                    : `Connected to Room ${lan.hostingCode || ''}!`}
+                </div>
+              </div>
+            )}
+
             {isRoomHosting && (
               <div data-testid="lan-hosting-status" className="space-y-4">
                 <div className="p-5 rounded-2xl border-2 border-emerald-500/45 bg-emerald-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -642,13 +678,21 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
                     </div>
                     <div>
                       <div className="text-base font-extrabold text-emerald-600 dark:text-emerald-300">
-                        {language === 'bn'
+                        {!lan.hostingCode
+                          ? language === 'bn'
+                            ? 'রুম তৈরি হচ্ছে ও ৪ সংখ্যার কোড আনা হচ্ছে…'
+                            : 'Creating Room & Generating 4-Digit Code…'
+                          : language === 'bn'
                           ? 'বন্ধুর জন্য অপেক্ষা করা হচ্ছে…'
                           : 'Waiting for Friend to Join…'}
                       </div>
                       <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
-                        {language === 'bn'
-                          ? 'বন্ধুকে তাঁর ফোনে এই ৪ সংখ্যার কোডটি লিখে "Join" চাপতে বলুন—সাথে সাথেই খেলা শুরু হবে!'
+                        {!lan.hostingCode
+                          ? language === 'bn'
+                            ? 'একটু অপেক্ষা করুন, রুম কোড তৈরি হচ্ছে…'
+                            : 'Please wait a moment while we prepare your room…'
+                          : language === 'bn'
+                          ? 'বন্ধুকে তাঁর ফোনে এই ৪ সংখ্যার কোডটি লিখে "যোগ দিন" চাপতে বলুন—সাথে সাথেই খেলা শুরু হবে!'
                           : 'Share this 4-digit room code with your friend. Once they type it and click Join, the match starts immediately.'}
                       </p>
                     </div>
@@ -873,20 +917,33 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
                   data-testid="lan-join-manual-form"
                   className="p-4 rounded-xl border border-amber-500/40 bg-white dark:bg-[#10192B] space-y-3"
                 >
-                  <div>
-                    <label
-                      htmlFor={joinTargetInputId}
-                      className="block text-sm font-extrabold text-slate-900 dark:text-white"
-                    >
-                      {language === 'bn'
-                        ? '৪ সংখ্যার রুম কোড লিখুন'
-                        : 'Enter 4-Digit Room Code'}
-                    </label>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                      {language === 'bn'
-                        ? 'বন্ধুর স্ক্রিনে দেখানো ৪ সংখ্যার কোডটি লিখুন এবং Join চাপুন।'
-                        : 'Type the 4-digit code shown on the Host screen and click Join to connect instantly.'}
-                    </p>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <label
+                        htmlFor={joinTargetInputId}
+                        className="block text-sm font-extrabold text-slate-900 dark:text-white"
+                      >
+                        {language === 'bn'
+                          ? '৪ সংখ্যার রুম কোড লিখুন'
+                          : 'Enter 4-Digit Room Code'}
+                      </label>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        {language === 'bn'
+                          ? 'বন্ধুর স্ক্রিনে দেখানো ৪ সংখ্যার কোডটি লিখুন এবং Join চাপুন।'
+                          : 'Type the 4-digit code shown on the Host screen and click Join to connect instantly.'}
+                      </p>
+                    </div>
+                    {/^\d*$/.test(joinTargetInput.trim()) && (
+                      <span
+                        className={`text-[11px] font-mono font-bold tabular-nums px-2 py-0.5 rounded-md ${
+                          joinTargetInput.trim().length === 4
+                            ? 'bg-emerald-500/15 text-emerald-500'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-400'
+                        }`}
+                      >
+                        {joinTargetInput.trim().length}/4
+                      </span>
+                    )}
                   </div>
                   <div className="flex flex-col sm:flex-row gap-2.5">
                     <input
@@ -907,15 +964,20 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
                       type="submit"
                       data-testid="lan-join-submit-btn"
                       disabled={!joinTargetInput.trim() || lan.joinRequestStatus === 'sending'}
-                      className="min-h-[50px] px-7 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 border-b-[3px] border-amber-700 text-slate-950 font-extrabold text-sm sm:text-base disabled:opacity-45 transition-all whitespace-nowrap"
+                      className="min-h-[50px] px-7 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 border-b-[3px] border-amber-700 text-slate-950 font-extrabold text-sm sm:text-base disabled:opacity-45 transition-all whitespace-nowrap inline-flex items-center justify-center gap-2"
                     >
-                      {lan.joinRequestStatus === 'sending'
-                        ? language === 'bn'
-                          ? 'সংযুক্ত হচ্ছে…'
-                          : 'Joining…'
-                        : language === 'bn'
-                        ? 'যোগ দিন (Join)'
-                        : 'Join'}
+                      {lan.joinRequestStatus === 'sending' && (
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                      )}
+                      <span>
+                        {lan.joinRequestStatus === 'sending'
+                          ? language === 'bn'
+                            ? 'সংযুক্ত হচ্ছে…'
+                            : 'Joining…'
+                          : language === 'bn'
+                          ? 'যোগ দিন (Join)'
+                          : 'Join'}
+                      </span>
                     </button>
                   </div>
                 </form>

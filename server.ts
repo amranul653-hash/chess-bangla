@@ -45,6 +45,7 @@ import {
   cancelLanHostSession,
   createLanHostSession,
   getDiscoverableLanHostsSnapshot,
+  getLanHostSessionSnapshot,
   handleLanMatchAction,
   lanHosts,
   lanMatches,
@@ -1355,6 +1356,7 @@ async function startServer() {
     const schema = z.object({
       playerName: z.string().trim().min(1).max(20).optional(),
       timeControlId: z.enum(['10m', '5m', '3m', '15_10', 'unlimited']).default('10m'),
+      requestedCode: z.string().regex(/^\d{4}$/).optional(),
     });
     const parsed = schema.safeParse(req.body ?? {});
     if (!parsed.success) {
@@ -1365,11 +1367,30 @@ async function startServer() {
       hostPlayerId: actor.id,
       hostName: parsed.data.playerName || actor.name,
       timeControlId: parsed.data.timeControlId,
+      requestedCode: parsed.data.requestedCode,
     });
     res.status(201).json({
       host: toDiscoverableLanHost(session, PORT),
       session,
+      serverNow: Date.now(),
       ...getDiscoverableLanHostsSnapshot(PORT),
+    });
+  });
+
+  app.get('/api/lan/hosts/:code', (req, res) => {
+    sweepExpiredLanMatchClocks();
+    const snapshot = getLanHostSessionSnapshot(req.params.code, PORT);
+    if (!snapshot) {
+      res.status(404).json({ error: 'Host match not found' });
+      return;
+    }
+    res.json({
+      ok: true,
+      host: snapshot.host,
+      status: snapshot.status,
+      pendingJoiner: snapshot.pendingJoiner,
+      match: snapshot.match,
+      serverNow: Date.now(),
     });
   });
 
@@ -1402,6 +1423,7 @@ async function startServer() {
       instant: Boolean(outcome.instant),
       host: toDiscoverableLanHost(outcome.session, PORT),
       match: outcome.match ?? null,
+      serverNow: Date.now(),
     });
   });
 
@@ -1478,7 +1500,7 @@ async function startServer() {
       res.status(404).json({ error: 'LAN match not found' });
       return;
     }
-    res.json({ match });
+    res.json({ match, serverNow: Date.now() });
   });
 
   app.post('/api/lan/matches/:id/move', (req, res) => {
@@ -1508,7 +1530,7 @@ async function startServer() {
       res.status(outcome.statusCode).json({ error: outcome.error });
       return;
     }
-    res.json({ match: outcome.match });
+    res.json({ match: outcome.match, serverNow: Date.now() });
   });
 
   app.post('/api/lan/matches/:id/action', (req, res) => {

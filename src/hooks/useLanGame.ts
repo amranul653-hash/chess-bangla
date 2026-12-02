@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Chess, type Square } from 'chess.js';
 import {
-  isWebRtcSupported,
   LanWebRtcPeer,
   type LanConnectionState,
 } from '../lib/lan/webrtc-peer';
@@ -16,10 +15,32 @@ import type { LanMessage } from '../lib/lan/lan-message-schema';
 import {
   filterDiscoverableLanHosts,
   generateFourDigitRoomCode,
+  isValidFourDigitRoomCode,
   parseJoinHostTarget,
   type DiscoverableLanHost,
   type LanPendingJoiner,
 } from '../lib/lan/localHostHelpers';
+import {
+  applyLanMatchActionPure,
+  applyLanMatchMovePure,
+  applyLocalStorageLanAction,
+  applyLocalStorageLanMove,
+  buildLanMatchRoom,
+  getLocalStorageLanRoom,
+  joinLocalStorageLanRoom,
+  listLocalStorageLanHosts,
+  removeLocalStorageLanRoom,
+  saveLocalStorageLanHost,
+  shouldAcceptIncomingMatchState,
+  updateLocalStorageLanRoomMatch,
+  type LanRelayAction,
+} from '../lib/lan/roomRelay';
+import {
+  isSupabaseLanRelayAvailable,
+  openSupabaseLanChannel,
+  type SupabaseLanChannelHandle,
+  type SupabaseLanEvent,
+} from '../lib/lan/supabaseLanRelay';
 import {
   buildPgnFromMoves,
   getBoardStatus,
@@ -45,7 +66,13 @@ import type {
 } from '../types/chess';
 
 export type LanRole = 'host' | 'guest' | null;
-export type LanTransportMode = 'local_ws' | 'webrtc' | 'bluetooth' | null;
+export type LanTransportMode =
+  | 'local_ws'
+  | 'supabase_relay'
+  | 'local_storage'
+  | 'webrtc'
+  | 'bluetooth'
+  | null;
 export type LanJoinRequestStatus = 'idle' | 'sending' | 'waiting_approval' | 'declined' | 'error';
 
 export interface LanGameState {
@@ -70,7 +97,6 @@ export interface LanGameState {
   outgoingRematch: boolean;
   opponentDisconnected: boolean;
   chatMessages: MatchChatMessage[];
-  // Seamless Host & Join Local Wi-Fi / Hotspot workflow fields
   discoveredHosts: DiscoverableLanHost[];
   localIps: string[];
   hostingCode: string | null;
@@ -99,18 +125,36 @@ function resolveTabLanPeerId(): string {
   }
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = 4500
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export function useLanGame(
   onGameCompleted?: (summary: GameSummary) => void,
   options?: { enabled?: boolean }
 ) {
   const peerRef = useRef<LanWebRtcPeer | BluetoothChessPeer | null>(null);
   const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
+  const supabaseChannelRef = useRef<SupabaseLanChannelHandle | null>(null);
+  const canonicalRelayMatchRef = useRef<LanMatchRoom | null>(null);
   const btScanListenersRef = useRef<Array<{ remove: () => Promise<void> }>>([]);
   const wsRef = useRef<WebSocket | null>(null);
   const startedAtRef = useRef<number>(Date.now());
   const savedResultRef = useRef<boolean>(false);
   const lastHeartbeatRef = useRef<number>(Date.now());
   const lanPeerIdRef = useRef<string>(resolveTabLanPeerId());
+  const pendingOptimisticMoveRef = useRef<{ ply: number; at: number } | null>(null);
+  const joinTimeoutRef = useRef<number | null>(null);
   const onGameCompletedRef = useRef(onGameCompleted);
   onGameCompletedRef.current = onGameCompleted;
   const enabled = options?.enabled ?? true;
@@ -157,7 +201,7 @@ export function useLanGame(
     {
       pauseOnHidden: false,
       onTimeout: (loser) => {
-        if (stateRef.current.transportMode === 'local_ws') return; // Server sweeps local_ws clocks
+        if (stateRef.current.transportMode === 'local_ws') return;
         if (stateRef.current.role !== 'host' || stateRef.current.status !== 'playing') return;
         const res: Exclude<GameResult, '*'> = loser === 'w' ? '0-1' : '1-0';
         endMatch('host_broadcast', res, 'timeout');
@@ -228,36 +272,113 @@ export function useLanGame(
     return h;
   }, []);
 
-  const applyServerLanMatch = useCallback(
-    (match: LanMatchRoom, isInitialStart = false) => {
+  const clearJoinTimeout = useCallback(() => {
+    if (joinTimeoutRef.current !== null) {
+      window.clearTimeout(joinTimeoutRef.current);
+      joinTimeoutRef.current = null;
+    }
+  }, []);
+
+  const closeBroadcastChannel = useCallback(() => {
+    if (broadcastChannelRef.current) {
+      try {
+        broadcastChannelRef.current.close();
+      } catch {
+        // ignore
+      }
+      broadcastChannelRef.current = null;
+    }
+  }, []);
+
+  const closeSupabaseChannel = useCallback(() => {
+    if (supabaseChannelRef.current) {
+      const handle = supabaseChannelRef.current;
+      supabaseChannelRef.current = null;
+      void handle.close();
+    }
+  }, []);
+
+  const applyMatchSnapshot = useCallback(
+    (
+      match: LanMatchRoom,
+      isInitialStart = false,
+      transportOverride?: LanTransportMode
+    ) => {
+      const prev = stateRef.current;
       const peerId = lanPeerIdRef.current;
       const isWhite = match.whitePlayerId === peerId;
       const localColor: PlayerColor = isWhite ? 'w' : 'b';
+      const pending = pendingOptimisticMoveRef.current;
+
+      const shouldApply =
+        isInitialStart ||
+        shouldAcceptIncomingMatchState({
+          currentMatchId: prev.lanMatchId,
+          currentMovesCount: prev.moves.length,
+          currentStatus: prev.status,
+          currentChatCount: prev.chatMessages.length,
+          currentHasDrawOffer: prev.incomingDrawOffer || prev.outgoingDrawOffer,
+          currentHasRematch: prev.incomingRematch || prev.outgoingRematch,
+          incomingMatch: match,
+          localColor,
+          pendingOptimisticPly: pending?.ply ?? null,
+          pendingOptimisticAgeMs: pending ? Date.now() - pending.at : 0,
+        });
+
+      if (!shouldApply) return;
+
+      if (pending && match.moves.length >= pending.ply) {
+        pendingOptimisticMoveRef.current = null;
+      }
+
+      clearJoinTimeout();
+      canonicalRelayMatchRef.current = match;
+
       const localName = isWhite ? match.whiteName : match.blackName;
       const remoteName = isWhite ? match.blackName : match.whiteName;
       const role: LanRole = isWhite ? 'host' : 'guest';
       const turn = new Chess(match.fen).turn() as PlayerColor;
+      const isNewMatch = isInitialStart || prev.lanMatchId !== match.id;
+      const moveCountChanged = match.moves.length !== prev.moves.length;
+      const activeTransport =
+        transportOverride ?? prev.transportMode ?? 'local_ws';
 
-      if (isInitialStart || stateRef.current.lanMatchId !== match.id) {
+      if (isNewMatch) {
         startedAtRef.current = match.createdAt || Date.now();
         savedResultRef.current = false;
         resetClock(match.timeControlId);
-        if (wsRef.current?.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: 'subscribe_lan_match', matchId: match.id }));
+        if (
+          activeTransport === 'local_ws' &&
+          wsRef.current?.readyState === WebSocket.OPEN
+        ) {
+          wsRef.current.send(
+            JSON.stringify({ type: 'subscribe_lan_match', matchId: match.id })
+          );
         }
       }
 
       if (match.status === 'ended') {
         syncFromHost(match.whiteMs, match.blackMs, turn, true);
         setPaused(true);
-      } else if (match.moves.length >= 1) {
-        syncFromHost(match.whiteMs, match.blackMs, turn, false);
+      } else if (match.moves.length >= 1 && (isNewMatch || moveCountChanged)) {
+        const elapsedSinceMove = isNewMatch
+          ? Math.max(0, Date.now() - (match.lastMoveAt || Date.now()))
+          : 0;
+        const adjWhite =
+          turn === 'w' && match.whiteMs !== null
+            ? Math.max(0, match.whiteMs - elapsedSinceMove)
+            : match.whiteMs;
+        const adjBlack =
+          turn === 'b' && match.blackMs !== null
+            ? Math.max(0, match.blackMs - elapsedSinceMove)
+            : match.blackMs;
+        syncFromHost(adjWhite, adjBlack, turn, false);
       }
 
-      setState((prev) => {
+      setState((p) => {
         const next: LanGameState = {
-          ...prev,
-          transportMode: 'local_ws',
+          ...p,
+          transportMode: activeTransport,
           role,
           connectionState: match.status === 'ended' ? 'ended' : 'connected',
           errorCode: null,
@@ -265,20 +386,26 @@ export function useLanGame(
           remoteName,
           localColor,
           timeControlId: match.timeControlId,
+          hostingCode: match.hostCode || p.hostingCode,
           fen: match.fen,
           moves: match.moves,
           lastMove: match.lastMove,
           status: match.status,
           result: match.result,
           reason: match.reason,
-          incomingDrawOffer: Boolean(match.drawOfferFrom && match.drawOfferFrom !== localColor),
+          incomingDrawOffer: Boolean(
+            match.drawOfferFrom && match.drawOfferFrom !== localColor
+          ),
           outgoingDrawOffer: match.drawOfferFrom === localColor,
-          incomingRematch: Boolean(match.rematchFrom && match.rematchFrom !== localColor),
+          incomingRematch: Boolean(
+            match.rematchFrom && match.rematchFrom !== localColor
+          ),
           outgoingRematch: match.rematchFrom === localColor,
           pendingJoinRequest: null,
           joinRequestStatus: 'idle',
           lanMatchId: match.id,
           chatMessages: match.chatMessages,
+          opponentDisconnected: false,
         };
         if (match.status === 'ended' && match.result !== '*' && match.reason) {
           persistCompletedSummary(next, match.result, match.reason);
@@ -286,25 +413,261 @@ export function useLanGame(
         return next;
       });
 
-      if (match.nextMatchId && match.nextMatchId !== match.id) {
+      if (activeTransport === 'local_storage' && match.hostCode) {
+        updateLocalStorageLanRoomMatch(match.hostCode, match);
+      }
+
+      if (
+        activeTransport === 'local_ws' &&
+        match.nextMatchId &&
+        match.nextMatchId !== match.id
+      ) {
         const base = stateRef.current.targetOrigin;
         void fetch(`${base}/api/lan/matches/${encodeURIComponent(match.nextMatchId)}`)
           .then((r) => (r.ok ? r.json() : null))
           .then((d) => {
             if (d?.match) {
-              applyServerLanMatch(d.match as LanMatchRoom, true);
+              applyMatchSnapshot(d.match as LanMatchRoom, true, 'local_ws');
             }
           })
           .catch(() => undefined);
       }
     },
-    [persistCompletedSummary, resetClock, setPaused, syncFromHost]
+    [clearJoinTimeout, persistCompletedSummary, resetClock, setPaused, syncFromHost]
   );
 
-  const applyServerLanMatchRef = useRef(applyServerLanMatch);
-  applyServerLanMatchRef.current = applyServerLanMatch;
+  const applyMatchSnapshotRef = useRef(applyMatchSnapshot);
+  applyMatchSnapshotRef.current = applyMatchSnapshot;
 
-  // Real-time WebSocket connection for LAN Host Discovery, Confirmation Modal & Live Match Sync
+  // ---------------------------------------------------------------------------
+  // Relay Channel Setup (BroadcastChannel + Supabase Realtime) for any 4-digit code
+  // ---------------------------------------------------------------------------
+  const attachRoomRelayChannels = useCallback(
+    (params: {
+      code: string;
+      role: 'host' | 'guest';
+      localName: string;
+      timeControlId: TimeControlId;
+    }) => {
+      closeBroadcastChannel();
+      closeSupabaseChannel();
+
+      const { code, role, localName, timeControlId } = params;
+
+      const handleRelayEvent = (ev: SupabaseLanEvent | Record<string, unknown>) => {
+        if (!ev || typeof ev !== 'object') return;
+        const cur = stateRef.current;
+        const type = (ev as { type?: string }).type;
+
+        if (type === 'join_hello' && role === 'host') {
+          const hello = ev as { joinerPeerId?: string; joinerName?: string };
+          if (!hello.joinerPeerId || hello.joinerPeerId === lanPeerIdRef.current) return;
+          // If host is already playing this same guest, re-send canonical match_sync
+          if (
+            canonicalRelayMatchRef.current &&
+            canonicalRelayMatchRef.current.blackPlayerId === hello.joinerPeerId
+          ) {
+            const syncMsg: SupabaseLanEvent = {
+              type: 'match_sync',
+              code,
+              match: canonicalRelayMatchRef.current,
+              senderId: lanPeerIdRef.current,
+              isInitialStart: true,
+              ts: Date.now(),
+            };
+            broadcastChannelRef.current?.postMessage(syncMsg);
+            void supabaseChannelRef.current?.send(syncMsg);
+            return;
+          }
+          if (cur.status !== 'pairing') return;
+
+          const match = buildLanMatchRoom({
+            hostCode: code,
+            whitePlayerId: lanPeerIdRef.current,
+            blackPlayerId: hello.joinerPeerId,
+            whiteName: cur.localName || localName,
+            blackName: hello.joinerName || 'Player 2',
+            timeControlId: cur.timeControlId || timeControlId,
+          });
+          canonicalRelayMatchRef.current = match;
+          updateLocalStorageLanRoomMatch(code, match);
+
+          const chosenTransport: LanTransportMode =
+            supabaseChannelRef.current && cur.transportMode === 'supabase_relay'
+              ? 'supabase_relay'
+              : supabaseChannelRef.current?.isReady()
+              ? 'supabase_relay'
+              : 'local_storage';
+
+          const syncMsg: SupabaseLanEvent = {
+            type: 'match_sync',
+            code,
+            match,
+            senderId: lanPeerIdRef.current,
+            isInitialStart: true,
+            ts: Date.now(),
+          };
+          broadcastChannelRef.current?.postMessage(syncMsg);
+          void supabaseChannelRef.current?.send(syncMsg);
+          applyMatchSnapshotRef.current(match, true, chosenTransport);
+          return;
+        }
+
+        if (type === 'match_sync') {
+          const syncEv = ev as {
+            match?: LanMatchRoom;
+            senderId?: string;
+            isInitialStart?: boolean;
+          };
+          if (!syncEv.match) return;
+          if (syncEv.senderId === lanPeerIdRef.current) return;
+          const nextTransport: LanTransportMode =
+            cur.transportMode === 'supabase_relay' || supabaseChannelRef.current?.isReady()
+              ? 'supabase_relay'
+              : cur.transportMode === 'local_ws'
+              ? 'local_ws'
+              : 'local_storage';
+          applyMatchSnapshotRef.current(
+            syncEv.match,
+            Boolean(syncEv.isInitialStart) || cur.status === 'pairing',
+            nextTransport
+          );
+          return;
+        }
+
+        if (type === 'move_intent' && role === 'host') {
+          const mv = ev as {
+            senderId?: string;
+            from?: Square;
+            to?: Square;
+            promotion?: 'q' | 'r' | 'b' | 'n';
+          };
+          const activeMatch = canonicalRelayMatchRef.current;
+          if (!activeMatch || !mv.senderId || !mv.from || !mv.to) return;
+          const outcome = applyLanMatchMovePure(activeMatch, {
+            playerId: mv.senderId,
+            from: mv.from,
+            to: mv.to,
+            promotion: mv.promotion,
+          });
+          if (outcome.ok) {
+            canonicalRelayMatchRef.current = outcome.match;
+            updateLocalStorageLanRoomMatch(code, outcome.match);
+            const syncMsg: SupabaseLanEvent = {
+              type: 'match_sync',
+              code,
+              match: outcome.match,
+              senderId: lanPeerIdRef.current,
+              ts: Date.now(),
+            };
+            broadcastChannelRef.current?.postMessage(syncMsg);
+            void supabaseChannelRef.current?.send(syncMsg);
+            applyMatchSnapshotRef.current(outcome.match, false, cur.transportMode);
+          } else {
+            // Re-broadcast canonical state if guest was out of sync
+            const syncMsg: SupabaseLanEvent = {
+              type: 'match_sync',
+              code,
+              match: activeMatch,
+              senderId: lanPeerIdRef.current,
+              ts: Date.now(),
+            };
+            broadcastChannelRef.current?.postMessage(syncMsg);
+            void supabaseChannelRef.current?.send(syncMsg);
+          }
+          return;
+        }
+
+        if (type === 'action_intent' && role === 'host') {
+          const actEv = ev as { senderId?: string; action?: LanRelayAction };
+          const activeMatch = canonicalRelayMatchRef.current;
+          if (!activeMatch || !actEv.senderId || !actEv.action) return;
+          const outcome = applyLanMatchActionPure(activeMatch, {
+            playerId: actEv.senderId,
+            action: actEv.action,
+          });
+          if (outcome.ok) {
+            const nextCanonical = outcome.rematchMatch ?? outcome.match;
+            canonicalRelayMatchRef.current = nextCanonical;
+            updateLocalStorageLanRoomMatch(code, nextCanonical);
+            const syncMsg: SupabaseLanEvent = {
+              type: 'match_sync',
+              code,
+              match: nextCanonical,
+              senderId: lanPeerIdRef.current,
+              isInitialStart: Boolean(outcome.rematchMatch),
+              ts: Date.now(),
+            };
+            broadcastChannelRef.current?.postMessage(syncMsg);
+            void supabaseChannelRef.current?.send(syncMsg);
+            applyMatchSnapshotRef.current(
+              nextCanonical,
+              Boolean(outcome.rematchMatch),
+              cur.transportMode
+            );
+          }
+          return;
+        }
+
+        if (type === 'host_cancelled' && role === 'guest' && cur.status === 'pairing') {
+          clearJoinTimeout();
+          closeBroadcastChannel();
+          closeSupabaseChannel();
+          setState((p) => ({
+            ...p,
+            role: null,
+            transportMode: null,
+            status: 'setup',
+            connectionState: 'idle',
+            hostingCode: null,
+            joinRequestStatus: 'error',
+            errorCode: 'HOST_CANCELLED',
+          }));
+        }
+      };
+
+      if (typeof BroadcastChannel !== 'undefined') {
+        const bc = new BroadcastChannel(`cb-lan-room-${code}`);
+        bc.onmessage = (event) => {
+          handleRelayEvent(event.data as Record<string, unknown>);
+        };
+        broadcastChannelRef.current = bc;
+      }
+
+      if (isSupabaseLanRelayAvailable()) {
+        supabaseChannelRef.current = openSupabaseLanChannel({
+          code,
+          peerId: lanPeerIdRef.current,
+          role,
+          hostMeta:
+            role === 'host'
+              ? { hostName: localName, timeControlId }
+              : undefined,
+          onEvent: (ev) => {
+            if (ev.type === 'host_announce' && role === 'guest') {
+              // Host is present on Supabase Realtime; send join_hello if still pairing
+              if (stateRef.current.status === 'pairing') {
+                void supabaseChannelRef.current?.send({
+                  type: 'join_hello',
+                  code,
+                  joinerPeerId: lanPeerIdRef.current,
+                  joinerName: localName,
+                  ts: Date.now(),
+                });
+              }
+              return;
+            }
+            handleRelayEvent(ev);
+          },
+        });
+      }
+    },
+    [clearJoinTimeout, closeBroadcastChannel, closeSupabaseChannel]
+  );
+
+  // ---------------------------------------------------------------------------
+  // Real-time Express WebSocket + Discovery Polling
+  // ---------------------------------------------------------------------------
   const shouldMaintainWs =
     enabled ||
     state.transportMode === 'local_ws' ||
@@ -325,26 +688,60 @@ export function useLanGame(
           hosts?: DiscoverableLanHost[];
           localIps?: string[];
         };
+        const serverHosts = filterDiscoverableLanHosts(
+          data.hosts ?? [],
+          lanPeerIdRef.current
+        );
+        const localRooms = listLocalStorageLanHosts(lanPeerIdRef.current).map((r) => ({
+          code: r.code,
+          hostPlayerId: r.hostPeerId,
+          hostName: r.hostName,
+          timeControlId: r.timeControlId,
+          status: 'hosting' as const,
+          createdAt: r.createdAt,
+          localUrls: [],
+        }));
+        const merged = [...serverHosts];
+        for (const lr of localRooms) {
+          if (!merged.some((h) => h.code === lr.code)) {
+            merged.push(lr);
+          }
+        }
         setState((prev) => ({
           ...prev,
-          discoveredHosts: filterDiscoverableLanHosts(data.hosts ?? [], lanPeerIdRef.current),
+          discoveredHosts: merged,
           localIps: data.localIps ?? prev.localIps,
         }));
       } catch {
-        // ignore transient network errors
+        const localRooms = listLocalStorageLanHosts(lanPeerIdRef.current).map((r) => ({
+          code: r.code,
+          hostPlayerId: r.hostPeerId,
+          hostName: r.hostName,
+          timeControlId: r.timeControlId,
+          status: 'hosting' as const,
+          createdAt: r.createdAt,
+          localUrls: [],
+        }));
+        if (!disposed && localRooms.length > 0) {
+          setState((prev) => ({ ...prev, discoveredHosts: localRooms }));
+        }
       }
     };
 
     const connectWs = () => {
       if (disposed) return;
       let wsUrl = '';
-      if (origin) {
-        const parsed = new URL(origin);
-        const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
-        wsUrl = `${wsProto}//${parsed.host}/ws/lan?lanPeerId=${encodeURIComponent(lanPeerIdRef.current)}`;
-      } else {
-        const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        wsUrl = `${wsProto}//${window.location.host}/ws/lan?lanPeerId=${encodeURIComponent(lanPeerIdRef.current)}`;
+      try {
+        if (origin) {
+          const parsed = new URL(origin);
+          const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+          wsUrl = `${wsProto}//${parsed.host}/ws/lan?lanPeerId=${encodeURIComponent(lanPeerIdRef.current)}`;
+        } else {
+          const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+          wsUrl = `${wsProto}//${window.location.host}/ws/lan?lanPeerId=${encodeURIComponent(lanPeerIdRef.current)}`;
+        }
+      } catch {
+        return;
       }
 
       const socket = new WebSocket(wsUrl);
@@ -358,12 +755,18 @@ export function useLanGame(
         socket.send(JSON.stringify({ type: 'subscribe_lan_hosts' }));
         if (stateRef.current.hostingCode) {
           socket.send(
-            JSON.stringify({ type: 'subscribe_lan_host', code: stateRef.current.hostingCode })
+            JSON.stringify({
+              type: 'subscribe_lan_host',
+              code: stateRef.current.hostingCode,
+            })
           );
         }
         if (stateRef.current.lanMatchId) {
           socket.send(
-            JSON.stringify({ type: 'subscribe_lan_match', matchId: stateRef.current.lanMatchId })
+            JSON.stringify({
+              type: 'subscribe_lan_match',
+              matchId: stateRef.current.lanMatchId,
+            })
           );
         }
       };
@@ -430,9 +833,9 @@ export function useLanGame(
               }));
             }
           } else if (msg.type === 'lan_match_started') {
-            applyServerLanMatchRef.current(msg.match, true);
+            applyMatchSnapshotRef.current(msg.match, true, 'local_ws');
           } else if (msg.type === 'lan_match_state') {
-            applyServerLanMatchRef.current(msg.match, false);
+            applyMatchSnapshotRef.current(msg.match, false, 'local_ws');
           }
         } catch {
           // ignore invalid frame
@@ -465,16 +868,142 @@ export function useLanGame(
     };
   }, [shouldMaintainWs, state.targetOrigin]);
 
+  // ---------------------------------------------------------------------------
+  // Resilient Polling Fallback for local_ws (if WS drops or is blocked on hotspot)
+  // ---------------------------------------------------------------------------
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (state.transportMode !== 'local_ws') return;
+
+    if (state.status === 'pairing' && state.hostingCode) {
+      const code = state.hostingCode;
+      const origin = state.targetOrigin;
+      const timer = window.setInterval(async () => {
+        try {
+          const res = await fetch(`${origin}/api/lan/hosts/${encodeURIComponent(code)}`);
+          if (!res.ok) return;
+          const data = (await res.json()) as {
+            status?: string;
+            pendingJoiner?: LanPendingJoiner | null;
+            match?: LanMatchRoom | null;
+          };
+          if (data.match) {
+            applyMatchSnapshotRef.current(data.match, true, 'local_ws');
+          } else if (
+            stateRef.current.role === 'host' &&
+            data.pendingJoiner &&
+            !stateRef.current.pendingJoinRequest
+          ) {
+            setState((p) => ({
+              ...p,
+              pendingJoinRequest: data.pendingJoiner ?? null,
+              connectionState: 'connecting',
+            }));
+          }
+        } catch {
+          // ignore transient poll error
+        }
+      }, 950);
+      return () => window.clearInterval(timer);
+    }
+
+    if (state.status === 'playing' && state.lanMatchId) {
+      const matchId = state.lanMatchId;
+      const origin = state.targetOrigin;
+      const timer = window.setInterval(async () => {
+        // Poll faster if WebSocket isn't open; lighter backup poll if WS is open
+        const wsOpen = wsRef.current?.readyState === WebSocket.OPEN;
+        if (wsOpen && Math.random() < 0.5) return;
+        try {
+          const res = await fetch(`${origin}/api/lan/matches/${encodeURIComponent(matchId)}`);
+          if (!res.ok) return;
+          const data = (await res.json()) as { match?: LanMatchRoom };
+          if (data.match) {
+            applyMatchSnapshotRef.current(data.match, false, 'local_ws');
+          }
+        } catch {
+          // ignore transient poll error
+        }
+      }, 1000);
+      return () => window.clearInterval(timer);
+    }
+  }, [state.transportMode, state.status, state.hostingCode, state.lanMatchId, state.targetOrigin]);
+
+  // ---------------------------------------------------------------------------
+  // localStorage Cross-Tab Polling + Storage Event Listener (100% Offline Fallback)
+  // ---------------------------------------------------------------------------
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (!state.hostingCode) return;
+    if (
+      state.transportMode !== 'local_storage' &&
+      state.transportMode !== 'supabase_relay' &&
+      !(state.transportMode === 'local_ws' && state.status === 'pairing')
+    ) {
+      return;
+    }
+
+    const code = state.hostingCode;
+
+    const inspectLocalRoom = () => {
+      const room = getLocalStorageLanRoom(code);
+      if (!room || !room.match) return;
+      const cur = stateRef.current;
+      // Only hijack local_ws pairing if the match in localStorage wasn't created by server
+      if (cur.transportMode === 'local_ws' && cur.status === 'pairing') {
+        if (room.match.whitePlayerId === lanPeerIdRef.current || room.match.blackPlayerId === lanPeerIdRef.current) {
+          applyMatchSnapshotRef.current(room.match, true, 'local_storage');
+        }
+        return;
+      }
+      if (cur.transportMode === 'local_storage' || cur.transportMode === 'supabase_relay') {
+        applyMatchSnapshotRef.current(
+          room.match,
+          cur.status === 'pairing',
+          cur.transportMode
+        );
+      }
+    };
+
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'cb_lan_rooms_v1') {
+        inspectLocalRoom();
+      }
+    };
+
+    window.addEventListener('storage', onStorage);
+    const pollTimer = window.setInterval(inspectLocalRoom, 400);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.clearInterval(pollTimer);
+    };
+  }, [state.hostingCode, state.transportMode, state.status]);
+
   const refreshDiscoveredHosts = useCallback(async (overrideOrigin?: string) => {
     const base = overrideOrigin ?? stateRef.current.targetOrigin;
+    const localRooms = listLocalStorageLanHosts(lanPeerIdRef.current).map((r) => ({
+      code: r.code,
+      hostPlayerId: r.hostPeerId,
+      hostName: r.hostName,
+      timeControlId: r.timeControlId,
+      status: 'hosting' as const,
+      createdAt: r.createdAt,
+      localUrls: [],
+    }));
     try {
-      const res = await fetch(`${base}/api/lan/hosts`);
-      if (!res.ok) return [];
+      const res = await fetchWithTimeout(`${base}/api/lan/hosts`, undefined, 3500);
+      if (!res.ok) {
+        setState((prev) => ({ ...prev, discoveredHosts: localRooms }));
+        return localRooms;
+      }
       const data = (await res.json()) as {
         hosts?: DiscoverableLanHost[];
         localIps?: string[];
       };
       const filtered = filterDiscoverableLanHosts(data.hosts ?? [], lanPeerIdRef.current);
+      for (const lr of localRooms) {
+        if (!filtered.some((h) => h.code === lr.code)) filtered.push(lr);
+      }
       setState((prev) => ({
         ...prev,
         discoveredHosts: filtered,
@@ -482,51 +1011,38 @@ export function useLanGame(
       }));
       return filtered;
     } catch {
-      return [];
+      setState((prev) => ({ ...prev, discoveredHosts: localRooms }));
+      return localRooms;
     }
   }, []);
 
-  const closeBroadcastChannel = useCallback(() => {
-    if (broadcastChannelRef.current) {
-      try {
-        broadcastChannelRef.current.close();
-      } catch {
-        // ignore
-      }
-      broadcastChannelRef.current = null;
-    }
-  }, []);
-
-  const wirePeerRef = useRef<
-    ((peer: LanWebRtcPeer | BluetoothChessPeer, role: 'host' | 'guest', localName: string) => void) | null
-  >(null);
-
-  const startAutomatedWebRtcHostFallback = useCallback(
-    (cleanName: string, timeControlId: TimeControlId) => {
-      if (!isWebRtcSupported() || typeof BroadcastChannel === 'undefined') {
-        setState((prev) => ({
-          ...prev,
-          role: null,
-          transportMode: null,
-          status: 'setup',
-          connectionState: 'idle',
-          errorCode: 'LOCAL_SERVER_UNAVAILABLE',
-        }));
-        return;
-      }
-
-      closeBroadcastChannel();
-      peerRef.current?.close();
-      const code = generateFourDigitRoomCode();
-      const peer = new LanWebRtcPeer();
-      wirePeerRef.current?.(peer, 'host', cleanName);
-
-      const channel = new BroadcastChannel(`cb-lan-room-${code}`);
-      broadcastChannelRef.current = channel;
-
+  // ---------------------------------------------------------------------------
+  // Host Creation (Server + Supabase + localStorage Fallback)
+  // ---------------------------------------------------------------------------
+  const startOfflineRelayHost = useCallback(
+    (cleanName: string, timeControlId: TimeControlId, presetCode?: string) => {
+      const code = presetCode || generateFourDigitRoomCode();
+      canonicalRelayMatchRef.current = null;
+      saveLocalStorageLanHost({
+        code,
+        hostPeerId: lanPeerIdRef.current,
+        hostName: cleanName,
+        timeControlId,
+        status: 'hosting',
+        match: null,
+      });
+      attachRoomRelayChannels({
+        code,
+        role: 'host',
+        localName: cleanName,
+        timeControlId,
+      });
+      const relayMode: LanTransportMode = isSupabaseLanRelayAvailable()
+        ? 'supabase_relay'
+        : 'local_storage';
       setState((prev) => ({
         ...prev,
-        transportMode: 'webrtc',
+        transportMode: relayMode,
         role: 'host',
         localName: cleanName,
         localColor: 'w',
@@ -538,34 +1054,17 @@ export function useLanGame(
         hostingUrls: [],
         pendingJoinRequest: null,
       }));
-
-      channel.onmessage = async (ev) => {
-        const msg = ev.data as { type?: string; guestName?: string; payload?: unknown };
-        if (!msg || typeof msg !== 'object') return;
-        if (msg.type === 'join_hello') {
-          try {
-            const offer = await peer.createOfferPayload(cleanName);
-            channel.postMessage({ type: 'webrtc_offer', payload: offer });
-          } catch {
-            setState((p) => ({ ...p, errorCode: 'CONNECTION_FAILED' }));
-          }
-        } else if (msg.type === 'webrtc_answer' && msg.payload) {
-          try {
-            const { guestName } = await peer.completeHandshakePayload(msg.payload as any);
-            setState((p) => ({ ...p, remoteName: guestName, errorCode: null }));
-          } catch {
-            setState((p) => ({ ...p, errorCode: 'CONNECTION_FAILED' }));
-          }
-        }
-      };
     },
-    [closeBroadcastChannel]
+    [attachRoomRelayChannels]
   );
 
   const createLocalHostGame = useCallback(
     async (params: { playerName: string; timeControlId: TimeControlId }) => {
       const cleanName = params.playerName.trim().slice(0, 20) || 'Player 1';
+      clearJoinTimeout();
       closeBroadcastChannel();
+      closeSupabaseChannel();
+      canonicalRelayMatchRef.current = null;
       peerRef.current?.close();
       peerRef.current = null;
 
@@ -586,21 +1085,25 @@ export function useLanGame(
       }));
 
       try {
-        const res = await fetch('/api/lan/hosts', {
-          method: 'POST',
-          headers: buildLanHeaders(cleanName, true),
-          body: JSON.stringify({
-            playerName: cleanName,
-            timeControlId: params.timeControlId,
-          }),
-        });
+        const res = await fetchWithTimeout(
+          '/api/lan/hosts',
+          {
+            method: 'POST',
+            headers: buildLanHeaders(cleanName, true),
+            body: JSON.stringify({
+              playerName: cleanName,
+              timeControlId: params.timeControlId,
+            }),
+          },
+          4500
+        );
         const contentType = res.headers.get('content-type') || '';
         const data = contentType.includes('application/json')
           ? await res.json().catch(() => ({}))
           : {};
         if (!res.ok || !data.host) {
           if (res.status === 404 || !contentType.includes('application/json')) {
-            startAutomatedWebRtcHostFallback(cleanName, params.timeControlId);
+            startOfflineRelayHost(cleanName, params.timeControlId);
             return;
           }
           setState((prev) => ({
@@ -614,48 +1117,135 @@ export function useLanGame(
           return;
         }
         const hostInfo = data.host as DiscoverableLanHost;
+        // Mirror room to localStorage + BroadcastChannel + Supabase Realtime so cross-network fallback works with exact same 4-digit code!
+        saveLocalStorageLanHost({
+          code: hostInfo.code,
+          hostPeerId: lanPeerIdRef.current,
+          hostName: cleanName,
+          timeControlId: params.timeControlId,
+          status: 'hosting',
+          match: null,
+        });
+        attachRoomRelayChannels({
+          code: hostInfo.code,
+          role: 'host',
+          localName: cleanName,
+          timeControlId: params.timeControlId,
+        });
+
         setState((prev) => ({
           ...prev,
           hostingCode: hostInfo.code,
           hostingUrls: hostInfo.localUrls ?? [],
           localIps: data.localIps ?? prev.localIps,
-          discoveredHosts: filterDiscoverableLanHosts(data.hosts ?? [], lanPeerIdRef.current),
+          discoveredHosts: filterDiscoverableLanHosts(
+            data.hosts ?? [],
+            lanPeerIdRef.current
+          ),
         }));
         if (wsRef.current?.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: 'subscribe_lan_host', code: hostInfo.code }));
+          wsRef.current.send(
+            JSON.stringify({ type: 'subscribe_lan_host', code: hostInfo.code })
+          );
         }
       } catch {
-        startAutomatedWebRtcHostFallback(cleanName, params.timeControlId);
+        startOfflineRelayHost(cleanName, params.timeControlId);
       }
     },
-    [buildLanHeaders, closeBroadcastChannel, startAutomatedWebRtcHostFallback]
+    [
+      attachRoomRelayChannels,
+      buildLanHeaders,
+      clearJoinTimeout,
+      closeBroadcastChannel,
+      closeSupabaseChannel,
+      startOfflineRelayHost,
+    ]
   );
 
-  const joinAutomatedWebRtcFallback = useCallback(
+  // ---------------------------------------------------------------------------
+  // Guest Join (Server -> localStorage -> Supabase Realtime / BroadcastChannel)
+  // ---------------------------------------------------------------------------
+  const joinOfflineRelayFallback = useCallback(
     (hostCode: string, cleanName: string) => {
-      if (!isWebRtcSupported() || typeof BroadcastChannel === 'undefined') {
+      // Step 1: Check synchronous localStorage room store immediately
+      const localAttempt = joinLocalStorageLanRoom({
+        rawCode: hostCode,
+        joinerPeerId: lanPeerIdRef.current,
+        joinerName: cleanName,
+      });
+
+      if (localAttempt.ok) {
+        attachRoomRelayChannels({
+          code: hostCode,
+          role: 'guest',
+          localName: cleanName,
+          timeControlId: localAttempt.room.timeControlId,
+        });
+        broadcastChannelRef.current?.postMessage({
+          type: 'match_sync',
+          code: hostCode,
+          match: localAttempt.match,
+          senderId: lanPeerIdRef.current,
+          isInitialStart: true,
+          ts: Date.now(),
+        });
+        applyMatchSnapshotRef.current(localAttempt.match, true, 'local_storage');
+        return;
+      }
+
+      if (!localAttempt.ok && localAttempt.code === 'SAME_SESSION') {
         setState((prev) => ({
           ...prev,
           role: null,
           transportMode: null,
           status: 'setup',
+          connectionState: 'idle',
           joinRequestStatus: 'error',
-          errorCode: 'LOCAL_SERVER_UNAVAILABLE',
+          errorCode: 'Cannot join your own hosted match from the same session',
         }));
         return;
       }
 
-      closeBroadcastChannel();
-      peerRef.current?.close();
-      const peer = new LanWebRtcPeer();
-      wirePeerRef.current?.(peer, 'guest', cleanName);
+      if (!localAttempt.ok && localAttempt.code === 'ALREADY_STARTED') {
+        setState((prev) => ({
+          ...prev,
+          role: null,
+          transportMode: null,
+          status: 'setup',
+          connectionState: 'idle',
+          joinRequestStatus: 'error',
+          errorCode: 'This hosted match is already in progress',
+        }));
+        return;
+      }
 
-      const channel = new BroadcastChannel(`cb-lan-room-${hostCode}`);
-      broadcastChannelRef.current = channel;
+      // Step 2: Check BroadcastChannel + Supabase Realtime channel
+      const hasSupa = isSupabaseLanRelayAvailable();
+      const hasBc = typeof BroadcastChannel !== 'undefined';
+
+      if (!hasSupa && !hasBc) {
+        setState((prev) => ({
+          ...prev,
+          role: null,
+          transportMode: null,
+          status: 'setup',
+          connectionState: 'idle',
+          joinRequestStatus: 'error',
+          errorCode: 'HOST_NOT_FOUND',
+        }));
+        return;
+      }
+
+      attachRoomRelayChannels({
+        code: hostCode,
+        role: 'guest',
+        localName: cleanName,
+        timeControlId: '10m',
+      });
 
       setState((prev) => ({
         ...prev,
-        transportMode: 'webrtc',
+        transportMode: hasSupa ? 'supabase_relay' : 'local_storage',
         role: 'guest',
         localName: cleanName,
         localColor: 'b',
@@ -666,60 +1256,56 @@ export function useLanGame(
         errorCode: null,
       }));
 
-      const timeoutId = window.setTimeout(() => {
-        if (stateRef.current.status === 'pairing' && stateRef.current.transportMode === 'webrtc') {
+      const helloMsg: SupabaseLanEvent = {
+        type: 'join_hello',
+        code: hostCode,
+        joinerPeerId: lanPeerIdRef.current,
+        joinerName: cleanName,
+        ts: Date.now(),
+      };
+      broadcastChannelRef.current?.postMessage(helloMsg);
+      void supabaseChannelRef.current?.send(helloMsg);
+
+      clearJoinTimeout();
+      joinTimeoutRef.current = window.setTimeout(() => {
+        if (stateRef.current.status === 'pairing' && stateRef.current.role === 'guest') {
           closeBroadcastChannel();
-          peer.close();
+          closeSupabaseChannel();
           setState((p) => ({
             ...p,
             role: null,
             transportMode: null,
             status: 'setup',
             connectionState: 'idle',
+            hostingCode: null,
             joinRequestStatus: 'error',
             errorCode: 'HOST_NOT_FOUND',
           }));
         }
-      }, 6000);
-
-      channel.onmessage = async (ev) => {
-        const msg = ev.data as { type?: string; payload?: unknown };
-        if (!msg || typeof msg !== 'object') return;
-        if (msg.type === 'webrtc_offer' && msg.payload) {
-          window.clearTimeout(timeoutId);
-          try {
-            const { answerPayload, hostName } = await peer.acceptOfferPayload(
-              msg.payload as any,
-              cleanName
-            );
-            setState((p) => ({ ...p, remoteName: hostName }));
-            channel.postMessage({ type: 'webrtc_answer', payload: answerPayload });
-          } catch {
-            setState((p) => ({
-              ...p,
-              role: null,
-              transportMode: null,
-              status: 'setup',
-              joinRequestStatus: 'error',
-              errorCode: 'CONNECTION_FAILED',
-            }));
-          }
-        }
-      };
-
-      channel.postMessage({ type: 'join_hello', guestName: cleanName, peerId: lanPeerIdRef.current });
+      }, hasSupa ? 3500 : 850);
     },
-    [closeBroadcastChannel]
+    [attachRoomRelayChannels, clearJoinTimeout, closeBroadcastChannel, closeSupabaseChannel]
   );
 
   const sendJoinHostRequest = useCallback(
     async (rawTargetOrCode: string, playerName: string) => {
       const cleanName = playerName.trim().slice(0, 20) || 'Player 2';
-      const parsed = parseJoinHostTarget(rawTargetOrCode);
+      const trimmed = rawTargetOrCode.trim();
+      const parsed = parseJoinHostTarget(trimmed);
+
       if (parsed.kind === 'empty' || parsed.kind === 'invalid') {
         setState((prev) => ({
           ...prev,
-          errorCode: 'INVALID_HOST_TARGET',
+          errorCode: 'INVALID_ROOM_CODE',
+          joinRequestStatus: 'error',
+        }));
+        return;
+      }
+
+      if (parsed.kind === 'code' && !isValidFourDigitRoomCode(parsed.code)) {
+        setState((prev) => ({
+          ...prev,
+          errorCode: 'INVALID_ROOM_CODE',
           joinRequestStatus: 'error',
         }));
         return;
@@ -732,25 +1318,26 @@ export function useLanGame(
         ...prev,
         errorCode: null,
         localName: cleanName,
+        hostingCode: hostCode || null,
         joinRequestStatus: 'sending',
+        connectionState: 'connecting',
         targetOrigin,
       }));
 
       try {
-        // If user entered an IP without a host code, discover the active host at that IP
         if (!hostCode && parsed.kind === 'ip') {
-          const hostsRes = await fetch(`${targetOrigin}/api/lan/hosts`);
+          const hostsRes = await fetchWithTimeout(`${targetOrigin}/api/lan/hosts`, undefined, 4000);
           if (!hostsRes.ok) {
             setState((prev) => ({
               ...prev,
               joinRequestStatus: 'error',
+              connectionState: 'idle',
               errorCode: 'HOST_UNREACHABLE',
             }));
             return;
           }
           const hostsData = (await hostsRes.json()) as {
             hosts?: DiscoverableLanHost[];
-            localIps?: string[];
           };
           const available = filterDiscoverableLanHosts(
             hostsData.hosts ?? [],
@@ -761,6 +1348,7 @@ export function useLanGame(
               ...prev,
               discoveredHosts: [],
               joinRequestStatus: 'error',
+              connectionState: 'idle',
               errorCode: 'NO_ACTIVE_HOST',
             }));
             return;
@@ -770,6 +1358,7 @@ export function useLanGame(
               ...prev,
               discoveredHosts: available,
               joinRequestStatus: 'idle',
+              connectionState: 'idle',
               errorCode: 'MULTIPLE_HOSTS_SELECT_ONE',
             }));
             return;
@@ -781,23 +1370,26 @@ export function useLanGame(
           setState((prev) => ({
             ...prev,
             joinRequestStatus: 'error',
+            connectionState: 'idle',
             errorCode: 'HOST_NOT_FOUND',
           }));
           return;
         }
 
-        // Subscribe to host room updates before sending request
         if (wsRef.current?.readyState === WebSocket.OPEN && !targetOrigin) {
-          wsRef.current.send(JSON.stringify({ type: 'subscribe_lan_host', code: hostCode }));
+          wsRef.current.send(
+            JSON.stringify({ type: 'subscribe_lan_host', code: hostCode })
+          );
         }
 
-        const res = await fetch(
+        const res = await fetchWithTimeout(
           `${targetOrigin}/api/lan/hosts/${encodeURIComponent(hostCode)}/join-request`,
           {
             method: 'POST',
             headers: buildLanHeaders(cleanName, true),
             body: JSON.stringify({ playerName: cleanName, instant: true }),
-          }
+          },
+          4500
         );
         const contentType = res.headers.get('content-type') || '';
         const data = contentType.includes('application/json')
@@ -805,8 +1397,12 @@ export function useLanGame(
           : {};
 
         if (!res.ok) {
-          if ((res.status === 404 || !contentType.includes('application/json')) && !targetOrigin && parsed.kind === 'code') {
-            joinAutomatedWebRtcFallback(hostCode, cleanName);
+          if (
+            (res.status === 404 || !contentType.includes('application/json')) &&
+            !targetOrigin &&
+            parsed.kind === 'code'
+          ) {
+            joinOfflineRelayFallback(hostCode, cleanName);
             return;
           }
           setState((prev) => ({
@@ -814,6 +1410,7 @@ export function useLanGame(
             role: null,
             transportMode: null,
             status: 'setup',
+            connectionState: 'idle',
             joinRequestStatus: 'error',
             errorCode: data.error || 'JOIN_REQUEST_FAILED',
           }));
@@ -821,7 +1418,7 @@ export function useLanGame(
         }
 
         if (data.instant && data.match) {
-          applyServerLanMatch(data.match as LanMatchRoom, true);
+          applyMatchSnapshotRef.current(data.match as LanMatchRoom, true, 'local_ws');
           return;
         }
 
@@ -841,11 +1438,13 @@ export function useLanGame(
         }));
 
         if (wsRef.current?.readyState === WebSocket.OPEN) {
-          wsRef.current.send(JSON.stringify({ type: 'subscribe_lan_host', code: hostCode }));
+          wsRef.current.send(
+            JSON.stringify({ type: 'subscribe_lan_host', code: hostCode })
+          );
         }
       } catch {
         if (!targetOrigin && hostCode && parsed.kind === 'code') {
-          joinAutomatedWebRtcFallback(hostCode, cleanName);
+          joinOfflineRelayFallback(hostCode, cleanName);
           return;
         }
         setState((prev) => ({
@@ -853,12 +1452,13 @@ export function useLanGame(
           role: null,
           transportMode: null,
           status: 'setup',
+          connectionState: 'idle',
           joinRequestStatus: 'error',
           errorCode: 'CONNECTION_FAILED',
         }));
       }
     },
-    [applyServerLanMatch, buildLanHeaders, joinAutomatedWebRtcFallback]
+    [buildLanHeaders, joinOfflineRelayFallback]
   );
 
   const respondToJoinRequest = useCallback(
@@ -880,7 +1480,7 @@ export function useLanGame(
           return;
         }
         if (accepted && data.match) {
-          applyServerLanMatch(data.match as LanMatchRoom, true);
+          applyMatchSnapshotRef.current(data.match as LanMatchRoom, true, 'local_ws');
         } else {
           setState((prev) => ({
             ...prev,
@@ -892,11 +1492,11 @@ export function useLanGame(
         setState((prev) => ({ ...prev, errorCode: 'CONNECTION_FAILED' }));
       }
     },
-    [applyServerLanMatch, buildLanHeaders]
+    [buildLanHeaders]
   );
 
   // ---------------------------------------------------------------------------
-  // WebRTC QR Fallback Message Handler
+  // Native Bluetooth / WebRTC Peer Message Handler
   // ---------------------------------------------------------------------------
   const handleIncomingMessage = useCallback(
     (msg: LanMessage) => {
@@ -1169,9 +1769,7 @@ export function useLanGame(
     },
     [handleIncomingMessage, setPaused]
   );
-  wirePeerRef.current = wirePeer;
 
-  // Heartbeat & host periodic clock sync (automated WebRTC & Bluetooth modes)
   useEffect(() => {
     if (
       state.status !== 'playing' ||
@@ -1356,32 +1954,102 @@ export function useLanGame(
     }
   };
 
+  // ---------------------------------------------------------------------------
+  // Server + Relay Action Dispatchers
+  // ---------------------------------------------------------------------------
   const postLocalWsAction = useCallback(
-    async (action: Record<string, unknown>) => {
+    async (action: LanRelayAction) => {
       const matchId = stateRef.current.lanMatchId;
       if (!matchId) return false;
       try {
-        const res = await fetch(
+        const res = await fetchWithTimeout(
           `${stateRef.current.targetOrigin}/api/lan/matches/${encodeURIComponent(matchId)}/action`,
           {
             method: 'POST',
             headers: buildLanHeaders(stateRef.current.localName, true),
             body: JSON.stringify(action),
-          }
+          },
+          4500
         );
         const data = await res.json().catch(() => ({}));
         if (!res.ok) return false;
         if (data.rematchMatch) {
-          applyServerLanMatch(data.rematchMatch as LanMatchRoom, true);
+          applyMatchSnapshotRef.current(data.rematchMatch as LanMatchRoom, true, 'local_ws');
         } else if (data.match) {
-          applyServerLanMatch(data.match as LanMatchRoom, false);
+          applyMatchSnapshotRef.current(data.match as LanMatchRoom, false, 'local_ws');
         }
         return true;
       } catch {
         return false;
       }
     },
-    [applyServerLanMatch, buildLanHeaders]
+    [buildLanHeaders]
+  );
+
+  const postRelayAction = useCallback(
+    (action: LanRelayAction) => {
+      const cur = stateRef.current;
+      const code = cur.hostingCode;
+      if (!code) return false;
+
+      if (cur.transportMode === 'local_storage') {
+        const res = applyLocalStorageLanAction({
+          rawCode: code,
+          playerId: lanPeerIdRef.current,
+          action,
+        });
+        if (!res.ok) return false;
+        const activeMatch = res.rematchMatch ?? res.match;
+        broadcastChannelRef.current?.postMessage({
+          type: 'match_sync',
+          code,
+          match: activeMatch,
+          senderId: lanPeerIdRef.current,
+          isInitialStart: Boolean(res.rematchMatch),
+          ts: Date.now(),
+        });
+        applyMatchSnapshotRef.current(activeMatch, Boolean(res.rematchMatch), 'local_storage');
+        return true;
+      }
+
+      if (cur.transportMode === 'supabase_relay') {
+        const baseMatch = canonicalRelayMatchRef.current;
+        if (cur.role === 'host' && baseMatch) {
+          const outcome = applyLanMatchActionPure(baseMatch, {
+            playerId: lanPeerIdRef.current,
+            action,
+          });
+          if (!outcome.ok) return false;
+          const activeMatch = outcome.rematchMatch ?? outcome.match;
+          canonicalRelayMatchRef.current = activeMatch;
+          const syncMsg: SupabaseLanEvent = {
+            type: 'match_sync',
+            code,
+            match: activeMatch,
+            senderId: lanPeerIdRef.current,
+            isInitialStart: Boolean(outcome.rematchMatch),
+            ts: Date.now(),
+          };
+          broadcastChannelRef.current?.postMessage(syncMsg);
+          void supabaseChannelRef.current?.send(syncMsg);
+          applyMatchSnapshotRef.current(activeMatch, Boolean(outcome.rematchMatch), 'supabase_relay');
+          return true;
+        }
+        const intentMsg: SupabaseLanEvent = {
+          type: 'action_intent',
+          code,
+          senderId: lanPeerIdRef.current,
+          action,
+          ts: Date.now(),
+        };
+        broadcastChannelRef.current?.postMessage(intentMsg);
+        void supabaseChannelRef.current?.send(intentMsg);
+        return true;
+      }
+
+      return false;
+    },
+    []
   );
 
   const makeLanMove = (from: Square, to: Square, promotion?: 'q' | 'r' | 'b' | 'n'): boolean => {
@@ -1394,7 +2062,7 @@ export function useLanGame(
     if (!outcome.valid || !outcome.record) return false;
 
     if (cur.transportMode === 'local_ws' && cur.lanMatchId) {
-      // Optimistic local clock & move update, synced immediately with server authoritative state
+      pendingOptimisticMoveRef.current = { ply: outcome.record.ply, at: Date.now() };
       recordMove(cur.localColor, outcome.record.ply);
       setState((p) => ({
         ...p,
@@ -1404,24 +2072,119 @@ export function useLanGame(
         incomingDrawOffer: false,
         outgoingDrawOffer: false,
       }));
-      void fetch(
-        `${cur.targetOrigin}/api/lan/matches/${encodeURIComponent(cur.lanMatchId)}/move`,
-        {
-          method: 'POST',
-          headers: buildLanHeaders(cur.localName, true),
-          body: JSON.stringify({ from, to, promotion }),
+
+      const submitMove = async (attempt = 0): Promise<void> => {
+        try {
+          const r = await fetchWithTimeout(
+            `${cur.targetOrigin}/api/lan/matches/${encodeURIComponent(cur.lanMatchId!)}/move`,
+            {
+              method: 'POST',
+              headers: buildLanHeaders(cur.localName, true),
+              body: JSON.stringify({ from, to, promotion }),
+            },
+            4500
+          );
+          if (r.ok) {
+            const d = await r.json().catch(() => null);
+            if (d?.match) applyMatchSnapshotRef.current(d.match as LanMatchRoom, false, 'local_ws');
+            return;
+          }
+          if (r.status === 409 || r.status === 400) {
+            // Re-sync with canonical server state
+            const snapRes = await fetch(
+              `${cur.targetOrigin}/api/lan/matches/${encodeURIComponent(cur.lanMatchId!)}`
+            ).catch(() => null);
+            const snapData = snapRes?.ok ? await snapRes.json().catch(() => null) : null;
+            if (snapData?.match) {
+              pendingOptimisticMoveRef.current = null;
+              applyMatchSnapshotRef.current(snapData.match as LanMatchRoom, false, 'local_ws');
+            }
+          }
+        } catch {
+          if (attempt < 1) {
+            window.setTimeout(() => void submitMove(attempt + 1), 400);
+          }
         }
-      )
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => {
-          if (d?.match) applyServerLanMatch(d.match as LanMatchRoom, false);
-        })
-        .catch(() => undefined);
+      };
+      void submitMove();
+      return true;
+    }
+
+    if (cur.transportMode === 'local_storage' && cur.hostingCode) {
+      const res = applyLocalStorageLanMove({
+        rawCode: cur.hostingCode,
+        playerId: lanPeerIdRef.current,
+        from,
+        to,
+        promotion,
+      });
+      if (!res.ok) return false;
+      recordMove(cur.localColor, outcome.record.ply);
+      const syncMsg: SupabaseLanEvent = {
+        type: 'match_sync',
+        code: cur.hostingCode,
+        match: res.match,
+        senderId: lanPeerIdRef.current,
+        ts: Date.now(),
+      };
+      broadcastChannelRef.current?.postMessage(syncMsg);
+      applyMatchSnapshotRef.current(res.match, false, 'local_storage');
+      return true;
+    }
+
+    if (cur.transportMode === 'supabase_relay' && cur.hostingCode) {
+      const code = cur.hostingCode;
+      const baseMatch = canonicalRelayMatchRef.current;
+      if (cur.role === 'host' && baseMatch) {
+        const res = applyLanMatchMovePure(baseMatch, {
+          playerId: lanPeerIdRef.current,
+          from,
+          to,
+          promotion,
+        });
+        if (!res.ok) return false;
+        canonicalRelayMatchRef.current = res.match;
+        updateLocalStorageLanRoomMatch(code, res.match);
+        recordMove(cur.localColor, outcome.record.ply);
+        const syncMsg: SupabaseLanEvent = {
+          type: 'match_sync',
+          code,
+          match: res.match,
+          senderId: lanPeerIdRef.current,
+          ts: Date.now(),
+        };
+        broadcastChannelRef.current?.postMessage(syncMsg);
+        void supabaseChannelRef.current?.send(syncMsg);
+        applyMatchSnapshotRef.current(res.match, false, 'supabase_relay');
+        return true;
+      }
+
+      // Guest optimistic move + intent to Host
+      pendingOptimisticMoveRef.current = { ply: outcome.record.ply, at: Date.now() };
+      recordMove(cur.localColor, outcome.record.ply);
+      setState((p) => ({
+        ...p,
+        fen: outcome.nextFen,
+        moves: [...p.moves, outcome.record!],
+        lastMove: { from, to },
+        incomingDrawOffer: false,
+        outgoingDrawOffer: false,
+      }));
+      const intentMsg: SupabaseLanEvent = {
+        type: 'move_intent',
+        code,
+        senderId: lanPeerIdRef.current,
+        from,
+        to,
+        promotion,
+        ts: Date.now(),
+      };
+      broadcastChannelRef.current?.postMessage(intentMsg);
+      void supabaseChannelRef.current?.send(intentMsg);
       return true;
     }
 
     recordMove(cur.localColor, outcome.record.ply);
-
     peerRef.current?.send({
       type: 'move',
       ply: outcome.record.ply,
@@ -1460,10 +2223,14 @@ export function useLanGame(
     const clean = sanitizeMatchChatText(rawText);
     if (!clean) return false;
     const id = `lan-chat-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const mode = stateRef.current.transportMode;
 
-    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+    if (mode === 'local_ws' && stateRef.current.lanMatchId) {
       void postLocalWsAction({ type: 'chat', id, text: clean });
       return true;
+    }
+    if (mode === 'local_storage' || mode === 'supabase_relay') {
+      return postRelayAction({ type: 'chat', id, text: clean });
     }
 
     const sent = peerRef.current?.send({
@@ -1492,10 +2259,14 @@ export function useLanGame(
     const reaction = resolveReactionById(reactionId);
     if (!reaction) return false;
     const id = `lan-emoji-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const mode = stateRef.current.transportMode;
 
-    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+    if (mode === 'local_ws' && stateRef.current.lanMatchId) {
       void postLocalWsAction({ type: 'emoji', id, reactionId: reaction.id });
       return true;
+    }
+    if (mode === 'local_storage' || mode === 'supabase_relay') {
+      return postRelayAction({ type: 'emoji', id, reactionId: reaction.id });
     }
 
     const sent = peerRef.current?.send({
@@ -1525,8 +2296,13 @@ export function useLanGame(
   };
 
   const resignLan = () => {
-    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+    const mode = stateRef.current.transportMode;
+    if (mode === 'local_ws' && stateRef.current.lanMatchId) {
       void postLocalWsAction({ type: 'resign' });
+      return;
+    }
+    if (mode === 'local_storage' || mode === 'supabase_relay') {
+      postRelayAction({ type: 'resign' });
       return;
     }
     peerRef.current?.send({ type: 'resign', fromColor: state.localColor });
@@ -1536,16 +2312,26 @@ export function useLanGame(
 
   const abortLan = () => {
     if (state.moves.length > 2) return;
-    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+    const mode = stateRef.current.transportMode;
+    if (mode === 'local_ws' && stateRef.current.lanMatchId) {
       void postLocalWsAction({ type: 'abort' });
+      return;
+    }
+    if (mode === 'local_storage' || mode === 'supabase_relay') {
+      postRelayAction({ type: 'abort' });
       return;
     }
     endMatch('host_broadcast', '1/2-1/2', 'aborted');
   };
 
   const offerDrawLan = () => {
-    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+    const mode = stateRef.current.transportMode;
+    if (mode === 'local_ws' && stateRef.current.lanMatchId) {
       void postLocalWsAction({ type: 'draw_offer' });
+      return;
+    }
+    if (mode === 'local_storage' || mode === 'supabase_relay') {
+      postRelayAction({ type: 'draw_offer' });
       return;
     }
     peerRef.current?.send({ type: 'draw_offer', fromColor: state.localColor });
@@ -1553,8 +2339,13 @@ export function useLanGame(
   };
 
   const respondDrawLan = (accepted: boolean) => {
-    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+    const mode = stateRef.current.transportMode;
+    if (mode === 'local_ws' && stateRef.current.lanMatchId) {
       void postLocalWsAction({ type: 'draw_response', accepted });
+      return;
+    }
+    if (mode === 'local_storage' || mode === 'supabase_relay') {
+      postRelayAction({ type: 'draw_response', accepted });
       return;
     }
     peerRef.current?.send({ type: 'draw_response', accepted });
@@ -1566,8 +2357,13 @@ export function useLanGame(
   };
 
   const requestRematchLan = () => {
-    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+    const mode = stateRef.current.transportMode;
+    if (mode === 'local_ws' && stateRef.current.lanMatchId) {
       void postLocalWsAction({ type: 'rematch_request' });
+      return;
+    }
+    if (mode === 'local_storage' || mode === 'supabase_relay') {
+      postRelayAction({ type: 'rematch_request' });
       return;
     }
     peerRef.current?.send({ type: 'rematch_request', fromColor: state.localColor });
@@ -1575,8 +2371,13 @@ export function useLanGame(
   };
 
   const respondRematchLan = (accepted: boolean) => {
-    if (stateRef.current.transportMode === 'local_ws' && stateRef.current.lanMatchId) {
+    const mode = stateRef.current.transportMode;
+    if (mode === 'local_ws' && stateRef.current.lanMatchId) {
       void postLocalWsAction({ type: 'rematch_response', accepted });
+      return;
+    }
+    if (mode === 'local_storage' || mode === 'supabase_relay') {
+      postRelayAction({ type: 'rematch_response', accepted });
       return;
     }
     peerRef.current?.send({ type: 'rematch_response', accepted });
@@ -1616,13 +2417,28 @@ export function useLanGame(
 
   const leaveLanRoom = useCallback(() => {
     const cur = stateRef.current;
-    if (cur.role === 'host' && cur.hostingCode && cur.status === 'pairing' && cur.transportMode === 'local_ws') {
-      void fetch(`/api/lan/hosts/${encodeURIComponent(cur.hostingCode)}`, {
-        method: 'DELETE',
-        headers: buildLanHeaders(cur.localName),
-      }).catch(() => undefined);
+    clearJoinTimeout();
+    if (cur.role === 'host' && cur.hostingCode && cur.status === 'pairing') {
+      if (cur.transportMode === 'local_ws') {
+        void fetch(`/api/lan/hosts/${encodeURIComponent(cur.hostingCode)}`, {
+          method: 'DELETE',
+          headers: buildLanHeaders(cur.localName),
+        }).catch(() => undefined);
+      }
+      removeLocalStorageLanRoom(cur.hostingCode, lanPeerIdRef.current);
+      const cancelMsg: SupabaseLanEvent = {
+        type: 'host_cancelled',
+        code: cur.hostingCode,
+        senderId: lanPeerIdRef.current,
+        ts: Date.now(),
+      };
+      broadcastChannelRef.current?.postMessage(cancelMsg);
+      void supabaseChannelRef.current?.send(cancelMsg);
     }
+    canonicalRelayMatchRef.current = null;
+    pendingOptimisticMoveRef.current = null;
     closeBroadcastChannel();
+    closeSupabaseChannel();
     void cleanupBtScanListeners();
     if (isNativeAndroidBluetoothSupported()) {
       void getBluetoothChessPlugin().stopScan().catch(() => undefined);
@@ -1646,15 +2462,24 @@ export function useLanGame(
       errorCode: null,
       opponentDisconnected: false,
     }));
-  }, [buildLanHeaders, cleanupBtScanListeners, closeBroadcastChannel, setPaused]);
+  }, [
+    buildLanHeaders,
+    cleanupBtScanListeners,
+    clearJoinTimeout,
+    closeBroadcastChannel,
+    closeSupabaseChannel,
+    setPaused,
+  ]);
 
   useEffect(() => {
     return () => {
+      clearJoinTimeout();
       closeBroadcastChannel();
+      closeSupabaseChannel();
       void cleanupBtScanListeners();
       peerRef.current?.close();
     };
-  }, [cleanupBtScanListeners, closeBroadcastChannel]);
+  }, [cleanupBtScanListeners, clearJoinTimeout, closeBroadcastChannel, closeSupabaseChannel]);
 
   return {
     state,

@@ -11,6 +11,8 @@ export interface TranslationDictionary {
     play: string;
     learn: string;
     puzzles: string;
+    watch: string;
+    more: string;
     progress: string;
     premium: string;
     settings: string;
@@ -188,6 +190,8 @@ export const DICTIONARIES: Record<Language, TranslationDictionary> = {
       play: 'খেলুন',
       learn: 'শিখুন',
       puzzles: 'পাজল',
+      watch: 'দেখুন',
+      more: 'আরও',
       progress: 'অগ্রগতি',
       premium: 'প্রিমিয়াম',
       settings: 'সেটিংস',
@@ -373,6 +377,8 @@ export const DICTIONARIES: Record<Language, TranslationDictionary> = {
       play: 'Play',
       learn: 'Learn',
       puzzles: 'Puzzles',
+      watch: 'Watch',
+      more: 'More',
       progress: 'Progress',
       premium: 'Premium',
       settings: 'Settings',
