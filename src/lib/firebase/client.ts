@@ -18,12 +18,14 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import { app, analytics } from '../firebase';
+import { app, analytics, firebaseConfig } from '../firebase';
 import { sanitizeAvatarUrl } from '../auth/userProfileHelpers';
 
 export { app, analytics };
 export const auth = getAuth(app);
-export const db = getFirestore(app);
+export const db = firebaseConfig.firestoreDatabaseId
+  ? getFirestore(app, firebaseConfig.firestoreDatabaseId)
+  : getFirestore(app);
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

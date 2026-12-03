@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, WifiOff } from 'lucide-react';
+import { Download, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../../hooks/usePWAInstall';
 import { useApp } from '../../lib/i18n/useTranslation';
 import { Modal } from '../ui/Modal';
@@ -56,20 +56,32 @@ export const PWAInstallButton: React.FC = () => {
 export const OfflineIndicator: React.FC = () => {
   const isOnline = useOnlineStatus();
   const { language } = useApp();
+  const [dismissed, setDismissed] = useState(false);
 
-  if (isOnline) return null;
+  if (isOnline || dismissed) return null;
 
   return (
     <div
       role="status"
-      className="fixed bottom-32 lg:bottom-4 left-4 z-40 inline-flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-semibold text-white shadow-lg"
+      data-testid="offline-status-banner"
+      className="mb-3 flex items-center justify-between gap-2.5 rounded-xl bg-amber-600/95 px-3.5 py-2 text-xs font-semibold text-white shadow-sm"
     >
-      <WifiOff className="w-4 h-4 shrink-0" />
-      <span>
-        {language === 'bn'
-          ? 'অফলাইন মোড — লোকাল ও LAN খেলা সচল আছে'
-          : 'Offline Mode — Local & LAN modes active'}
-      </span>
+      <div className="flex items-center gap-2 min-w-0">
+        <WifiOff className="w-4 h-4 shrink-0" />
+        <span className="truncate">
+          {language === 'bn'
+            ? 'অফলাইন মোড — লোকাল ও LAN খেলা সচল আছে'
+            : 'Offline Mode — Local & LAN modes active'}
+        </span>
+      </div>
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        aria-label={language === 'bn' ? 'অফলাইন বার্তা বন্ধ করুন' : 'Dismiss offline notice'}
+        className="p-1 rounded-lg hover:bg-white/15 shrink-0"
+      >
+        <X className="w-3.5 h-3.5" />
+      </button>
     </div>
   );
 };

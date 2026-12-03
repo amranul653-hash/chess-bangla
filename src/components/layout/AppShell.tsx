@@ -374,9 +374,10 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           className={
             isImmersiveGame
               ? 'flex-1 w-full max-w-[1380px] mx-auto px-2.5 sm:px-5 py-2 md:py-1 h-[calc(100dvh-3.5rem)] md:h-[calc(100dvh-2.5rem)] overflow-hidden flex flex-col'
-              : 'flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 py-5 pb-24 lg:pb-8'
+              : 'flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 py-5 pb-28 lg:pb-8'
           }
         >
+          {!isImmersiveGame && <OfflineIndicator />}
           {authError && (
             <div
               role="alert"
@@ -398,7 +399,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
         {/* Footer (hidden during locked active gameplay/lessons/puzzles) */}
         {!isImmersiveGame && (
-          <footer className="border-t border-slate-200 dark:border-slate-800/80 px-6 py-5 pb-24 lg:pb-5 text-xs text-slate-500 dark:text-slate-400">
+          <footer className="border-t border-slate-200 dark:border-slate-800/80 px-6 py-5 pb-28 lg:pb-5 text-xs text-slate-500 dark:text-slate-400">
           <div className="max-w-[1280px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="font-medium">{t.footerCredit}</div>
             <div className="flex flex-wrap items-center gap-4">
@@ -428,7 +429,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         <nav
           aria-label="Mobile quick navigation"
           data-testid="mobile-bottom-nav"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-[58px] border-t border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#1B1A18]/95 backdrop-blur-xl shadow-[0_-8px_24px_rgba(0,0,0,0.28)] grid grid-cols-5 px-1"
+          className="lg:hidden fixed bottom-6 inset-x-3 z-30 h-[58px] rounded-2xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#1B1A18]/95 backdrop-blur-xl shadow-[0_8px_28px_rgba(0,0,0,0.32)] grid grid-cols-5 px-1"
         >
           {mobileBottomTabs.map((item) => {
             const Icon = item.icon;
@@ -582,7 +583,6 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         </div>
       )}
 
-      <OfflineIndicator />
       <ChessCoachChat />
     </div>
   );

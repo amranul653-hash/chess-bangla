@@ -234,6 +234,79 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidLanRoomCode(code) {
+      return code is string && code.size() == 4 && code.matches('^[0-9]{4}$');
+    }
+
+    function isValidLanRoom(data, roomCode) {
+      return data.keys().hasAll([
+          'code', 'id', 'whiteUserId', 'blackUserId', 'whitePeerId', 'blackPeerId',
+          'whiteName', 'blackName', 'timeControlId', 'status', 'result', 'reason',
+          'fen', 'moves', 'lastMoveFrom', 'lastMoveTo', 'whiteMs', 'blackMs',
+          'lastMoveAt', 'drawOfferFrom', 'rematchFrom', 'chatMessages',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'code', 'id', 'whiteUserId', 'blackUserId', 'whitePeerId', 'blackPeerId',
+          'whiteName', 'blackName', 'timeControlId', 'status', 'result', 'reason',
+          'fen', 'moves', 'lastMoveFrom', 'lastMoveTo', 'whiteMs', 'blackMs',
+          'lastMoveAt', 'drawOfferFrom', 'rematchFrom', 'chatMessages',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidLanRoomCode(data.code) &&
+        data.code == roomCode &&
+        isValidId(data.id) &&
+        isValidId(data.whiteUserId) &&
+        isValidOptionalId(data.blackUserId) &&
+        isValidId(data.whitePeerId) &&
+        isValidOptionalId(data.blackPeerId) &&
+        data.whiteName is string &&
+        data.whiteName.size() >= 1 &&
+        data.whiteName.size() <= 20 &&
+        data.blackName is string &&
+        data.blackName.size() <= 20 &&
+        isValidTimeControl(data.timeControlId) &&
+        data.status in ['hosting', 'playing', 'ended'] &&
+        data.result in ['*', '1-0', '0-1', '1/2-1/2'] &&
+        data.reason is string &&
+        data.reason.size() <= 40 &&
+        data.reason in [
+          '', 'checkmate', 'stalemate', 'threefold_repetition',
+          'insufficient_material', 'fifty_move_rule', 'timeout',
+          'resignation', 'draw_agreement', 'aborted', 'disconnect'
+        ] &&
+        data.fen is string &&
+        data.fen.size() >= 10 &&
+        data.fen.size() <= 150 &&
+        data.moves is list &&
+        data.moves.size() <= 500 &&
+        (data.moves.size() == 0 || data.moves[0] is map) &&
+        data.lastMoveFrom is string &&
+        (data.lastMoveFrom == '' || data.lastMoveFrom.matches('^[a-h][1-8]$')) &&
+        data.lastMoveTo is string &&
+        (data.lastMoveTo == '' || data.lastMoveTo.matches('^[a-h][1-8]$')) &&
+        data.whiteMs is int &&
+        data.whiteMs >= -1 &&
+        data.whiteMs <= 86400000 &&
+        data.blackMs is int &&
+        data.blackMs >= -1 &&
+        data.blackMs <= 86400000 &&
+        (data.lastMoveAt is int || data.lastMoveAt is float) &&
+        data.lastMoveAt >= 0 &&
+        data.drawOfferFrom in ['', 'w', 'b'] &&
+        data.rematchFrom in ['', 'w', 'b'] &&
+        data.chatMessages is list &&
+        data.chatMessages.size() <= 100 &&
+        (data.chatMessages.size() == 0 || data.chatMessages[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isLanParticipant(roomData) {
+      return isVerifiedUser() &&
+        (request.auth.uid == roomData.whiteUserId || request.auth.uid == roomData.blackUserId);
+    }
+
     function isGameParticipant(gameData) {
       return isVerifiedUser() &&
         (request.auth.uid == gameData.whiteUserId || request.auth.uid == gameData.blackUserId);
@@ -522,6 +595,87 @@ service cloud.firestore {
 
         allow update, delete: if false;
       }
+    }
+
+    // 4-Digit Room Code Relay for Cross-Device 1v1 Matches
+    match /lan_rooms/{roomCode} {
+      allow get: if isVerifiedUser() && isValidLanRoomCode(roomCode);
+      allow list: if false;
+
+      allow create: if isVerifiedUser() &&
+        isValidLanRoomCode(roomCode) &&
+        isValidLanRoom(incoming(), roomCode) &&
+        incoming().whiteUserId == request.auth.uid &&
+        incoming().blackUserId == '' &&
+        incoming().blackPeerId == '' &&
+        incoming().status == 'hosting' &&
+        incoming().result == '*' &&
+        incoming().reason == '' &&
+        incoming().moves.size() == 0 &&
+        incoming().drawOfferFrom == '' &&
+        incoming().rematchFrom == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidLanRoomCode(roomCode) &&
+        isValidLanRoom(incoming(), roomCode) &&
+        incoming().code == existing().code &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            // Action: Guest joins an open 4-digit room atomically
+            existing().status == 'hosting' &&
+            existing().blackUserId == '' &&
+            incoming().whiteUserId == existing().whiteUserId &&
+            incoming().whitePeerId == existing().whitePeerId &&
+            incoming().blackUserId == request.auth.uid &&
+            incoming().blackPeerId != '' &&
+            incoming().blackPeerId != existing().whitePeerId &&
+            incoming().blackName.size() >= 1 &&
+            incoming().status == 'playing' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'id', 'blackUserId', 'blackPeerId', 'blackName', 'status',
+              'fen', 'moves', 'lastMoveFrom', 'lastMoveTo', 'whiteMs', 'blackMs',
+              'lastMoveAt', 'chatMessages', 'updatedAt'
+            ])
+          ) ||
+          (
+            // Action: Play legal move, draw, resign, abort, timeout, or in-game chat
+            existing().status == 'playing' &&
+            isLanParticipant(existing()) &&
+            incoming().whiteUserId == existing().whiteUserId &&
+            incoming().blackUserId == existing().blackUserId &&
+            incoming().whitePeerId == existing().whitePeerId &&
+            incoming().blackPeerId == existing().blackPeerId &&
+            (
+              incoming().moves.size() == existing().moves.size() ||
+              incoming().moves.size() == existing().moves.size() + 1
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'result', 'reason', 'fen', 'moves',
+              'lastMoveFrom', 'lastMoveTo', 'whiteMs', 'blackMs', 'lastMoveAt',
+              'drawOfferFrom', 'chatMessages', 'updatedAt'
+            ])
+          ) ||
+          (
+            // Action: Post-game chat or rematch request / accept (swaps colors)
+            existing().status == 'ended' &&
+            isLanParticipant(existing()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'id', 'whiteUserId', 'blackUserId', 'whitePeerId', 'blackPeerId',
+              'whiteName', 'blackName', 'status', 'result', 'reason',
+              'fen', 'moves', 'lastMoveFrom', 'lastMoveTo', 'whiteMs', 'blackMs',
+              'lastMoveAt', 'drawOfferFrom', 'rematchFrom', 'chatMessages', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isVerifiedUser() &&
+        isValidLanRoomCode(roomCode) &&
+        (request.auth.uid == existing().whiteUserId || isAdmin());
     }
   }
 }

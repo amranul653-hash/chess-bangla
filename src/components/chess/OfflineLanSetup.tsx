@@ -3,6 +3,7 @@ import {
   Bluetooth,
   Check,
   Copy,
+  Handshake,
   Loader2,
   Maximize2,
   Radio,
@@ -12,6 +13,7 @@ import {
   UserPlus,
   Users,
   Wifi,
+  WifiOff,
 } from 'lucide-react';
 import type { TimeControlId } from '../../types/chess';
 import { useApp } from '../../lib/i18n/useTranslation';
@@ -24,6 +26,7 @@ import {
   type LanSetupMode,
 } from '../../lib/lan/lan-setup-helpers';
 import { formatHostJoinConfirmationText } from '../../lib/lan/localHostHelpers';
+import { GoogleGIcon } from '../ui/GoogleBrandIcon';
 import { Modal } from '../ui/Modal';
 
 export interface OfflineLanSetupProps {
@@ -48,6 +51,7 @@ export interface OfflineLanSetupProps {
   }) => void;
   onScanBluetooth?: () => void;
   onConnectBluetooth?: (address: string, playerName: string) => void;
+  onSwitchToLocalPassAndPlay?: () => void;
   onLeave: () => void;
 }
 
@@ -128,6 +132,14 @@ const LAN_ERRORS: Record<string, { bn: string; en: string }> = {
     bn: 'লোকাল নেটওয়ার্ক সার্ভার পাওয়া যায়নি। একই ডিভাইসের ট্যাবে বা Android APK-তে Bluetooth ব্যবহার করুন।',
     en: 'Local network server is unavailable here. Use same-browser tabs or Bluetooth in the Android APK.',
   },
+  OFFLINE_NO_NETWORK: {
+    bn: 'কোনো ইন্টারনেট বা লোকাল হটস্পট সার্ভার পাওয়া যায়নি। ২ ফোনে ইন্টারনেট ছাড়া খেলতে Android APK-তে Bluetooth ব্যবহার করুন অথবা নিচে "একই ফোনে ১ বনাম ১" খেলুন।',
+    en: 'No internet or local game server detected. Play Pass & Play on this phone below, or use Bluetooth in the Android APK.',
+  },
+  HOST_NOT_FOUND_SIGN_IN_HINT: {
+    bn: 'এই ৪ সংখ্যার রুমটি পাওয়া যায়নি। অন্য ফোন থেকে কোডে যোগ দিতে Google দিয়ে সাইন ইন করুন অথবা কোডটি যাচাই করুন।',
+    en: 'Room not found on this device. Sign in with Google on both phones to connect with a 4-digit code across devices, or verify the code.',
+  },
   BLUETOOTH_UNSUPPORTED: {
     bn: 'Bluetooth ১ বনাম ১ শুধুমাত্র Android APK-তে কাজ করে (ব্রাউজারে নয়)।',
     en: 'Direct Bluetooth 1v1 works in the Android APK only.',
@@ -169,9 +181,10 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
   onStartBluetoothHost,
   onScanBluetooth,
   onConnectBluetooth,
+  onSwitchToLocalPassAndPlay,
   onLeave,
 }) => {
-  const { language, t } = useApp();
+  const { language, t, user, signInWithGoogle, authBusy } = useApp();
   const btSupported = isNativeAndroidBluetoothSupported();
   const baseId = useId();
   const displayNameId = `${baseId}-display-name`;
@@ -198,6 +211,21 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
   const [timeControlId, setTimeControlId] = useState<TimeControlId>(initialTimeControlId);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
+  const [isBrowserOffline, setIsBrowserOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine === false : false
+  );
+
+  React.useEffect(() => {
+    const sync = () => {
+      setIsBrowserOffline(typeof navigator !== 'undefined' ? navigator.onLine === false : false);
+    };
+    window.addEventListener('online', sync);
+    window.addEventListener('offline', sync);
+    return () => {
+      window.removeEventListener('online', sync);
+      window.removeEventListener('offline', sync);
+    };
+  }, []);
 
   const hostTabRef = useRef<HTMLButtonElement | null>(null);
   const joinTabRef = useRef<HTMLButtonElement | null>(null);
@@ -300,12 +328,19 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
 
   const isRelayTransport =
     lan.transportMode === 'local_ws' ||
+    lan.transportMode === 'firestore_relay' ||
     lan.transportMode === 'supabase_relay' ||
     lan.transportMode === 'local_storage' ||
     lan.transportMode === 'webrtc';
   const isRoomHosting = isRelayTransport && lan.role === 'host' && lan.status === 'pairing';
   const isGuestConnecting = isRelayTransport && lan.role === 'guest' && lan.status === 'pairing';
   const isRoomConnected = isRelayTransport && lan.connectionState === 'connected';
+  const showLocalOnlyGuidance =
+    !btSupported &&
+    (isBrowserOffline ||
+      lan.relayReachability === 'local_only' ||
+      activeErrorKey === 'OFFLINE_NO_NETWORK' ||
+      activeErrorKey === 'HOST_NOT_FOUND_SIGN_IN_HINT');
 
   const primaryHostUrl =
     lan.hostingUrls[0] ||
@@ -388,6 +423,67 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
           className="p-3.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-xs text-rose-500 dark:text-rose-300 font-semibold"
         >
           {activeErrorText}
+        </div>
+      )}
+
+      {showLocalOnlyGuidance && (
+        <div
+          data-testid="lan-offline-guidance"
+          className="p-3.5 sm:p-4 rounded-xl border border-amber-500/40 bg-amber-500/10 space-y-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <WifiOff className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+            <div className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+              {isBrowserOffline
+                ? language === 'bn'
+                  ? 'এখন ইন্টারনেট বা লোকাল সার্ভার সংযোগ নেই। ব্রাউজার থেকে শুধু একই ফোনের ট্যাবে ৪ সংখ্যার কোড কাজ করবে। তবে নিচের বাটন থেকে সরাসরি একই ফোনে অফলাইন ১ বনাম ১ (Pass & Play) খেলতে পারবেন!'
+                  : 'You are currently offline without a local game server. You can play Offline 1v1 (Pass & Play) right away on this device using the button below.'
+                : user.isGuest
+                ? language === 'bn'
+                  ? 'দুই আলাদা ফোনে ৪ সংখ্যার কোড দিয়ে খেলতে উভয় ফোনে Google দিয়ে সাইন ইন করুন—অথবা নিচে একই ফোনে অফলাইন ১ বনাম ১ খেলুন।'
+                  : 'Sign in with Google on both phones to connect across devices via 4-digit code, or play Offline 1v1 on this same device.'
+                : language === 'bn'
+                ? 'এই ব্রাউজার থেকে অন্য ফোনে সংযোগ না পেলে একই ফোনে অফলাইন ১ বনাম ১ (Pass & Play) মোডে খেলুন।'
+                : 'If another device cannot reach this session, you can immediately play Offline 1v1 (Pass & Play) on this device.'}
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {onSwitchToLocalPassAndPlay && (
+              <button
+                type="button"
+                data-testid="lan-switch-pass-play-btn"
+                onClick={onSwitchToLocalPassAndPlay}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl bg-[#81B64C] hover:bg-[#8EC457] border-b-[3px] border-[#4E7827] text-white font-extrabold text-xs transition-all"
+              >
+                <Handshake className="w-4 h-4 shrink-0" />
+                <span>
+                  {language === 'bn'
+                    ? 'একই ফোনে অফলাইন ১ বনাম ১ খেলুন (Pass & Play)'
+                    : 'Play Offline 1v1 on This Device'}
+                </span>
+              </button>
+            )}
+            {user.isGuest && !isBrowserOffline && (
+              <button
+                type="button"
+                data-testid="lan-google-signin-btn"
+                disabled={authBusy}
+                onClick={() => void signInWithGoogle()}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#10192B] hover:border-emerald-500/60 text-xs font-bold text-slate-800 dark:text-slate-100 transition-colors disabled:opacity-60"
+              >
+                {authBusy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
+                ) : (
+                  <GoogleGIcon className="w-4 h-4 shrink-0" />
+                )}
+                <span>
+                  {language === 'bn'
+                    ? 'Google সাইন ইন (অন্য ফোনে খেলতে)'
+                    : 'Sign in with Google (Cross-Device)'}
+                </span>
+              </button>
+            )}
+          </div>
         </div>
       )}
 

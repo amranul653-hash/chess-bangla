@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -16,6 +16,7 @@ import {
   Trophy,
   Users,
   Wifi,
+  WifiOff,
 } from 'lucide-react';
 import type { ComputerDifficulty, PlayerColor, TimeControlId } from '../../types/chess';
 import { TIME_CONTROLS } from '../../lib/chess/clock';
@@ -71,6 +72,21 @@ export const PlayHubFlow: React.FC<PlayHubFlowProps> = ({
   const [moreOptionsOpen, setMoreOptionsOpen] = useState<boolean>(true);
   const [botDifficulty, setBotDifficulty] = useState<ComputerDifficulty>('medium');
   const [playerColor, setPlayerColor] = useState<PlayerColor>('w');
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine !== false : true
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   const normalizedCustom = normalizeCustomClock(customMinutes, customIncrementSec);
   const activeCustomClock = useCustomTime ? normalizedCustom : null;
@@ -247,14 +263,58 @@ export const PlayHubFlow: React.FC<PlayHubFlowProps> = ({
         )}
       </section>
 
+      {/* Offline Quick 1v1 Banner when device has no internet */}
+      {!isOnline && (
+        <div
+          data-testid="play-hub-offline-banner"
+          className="p-3.5 rounded-xl border border-amber-500/45 bg-amber-500/10 space-y-2.5"
+        >
+          <div className="flex items-center gap-2 text-xs font-extrabold text-amber-600 dark:text-amber-300">
+            <WifiOff className="w-4 h-4 shrink-0" />
+            <span>
+              {language === 'bn'
+                ? 'অফলাইন মোড চালু — ইন্টারনেট ছাড়াই ১ বনাম ১ বা বটের সাথে খেলুন'
+                : 'Offline Mode — Play 1v1 or vs Bot without internet'}
+            </span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              data-testid="offline-quick-1v1-btn"
+              onClick={() => launch('local')}
+              className="w-full min-h-[46px] px-3 py-2 rounded-xl bg-[#81B64C] hover:bg-[#8EC457] border-b-[3px] border-[#4E7827] text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all"
+            >
+              <Handshake className="w-4 h-4 shrink-0" />
+              <span>
+                {language === 'bn' ? 'অফলাইন ১ বনাম ১ (Pass & Play)' : 'Offline 1v1 (Pass & Play)'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('computer')}
+              className="w-full min-h-[46px] px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#2B2926] hover:bg-slate-200/80 dark:hover:bg-[#35322E] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors"
+            >
+              <Bot className="w-4 h-4 text-sky-400 shrink-0" />
+              <span>{language === 'bn' ? 'অফলাইন বট ম্যাচ' : 'Offline Bot Match'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Primary Signature Tactile 3D Green Start Game CTA */}
       <button
         type="button"
         data-testid="start-game-btn"
-        onClick={() => launch('online')}
+        onClick={() => launch(isOnline ? 'online' : 'local')}
         className="w-full min-h-[56px] px-6 py-3.5 rounded-xl bg-[#81B64C] hover:bg-[#8EC457] active:translate-y-[2px] border-b-[4px] border-[#4E7827] active:border-b-[2px] shadow-[0_6px_18px_rgba(0,0,0,0.3)] flex items-center justify-center text-white font-extrabold text-lg tracking-wide transition-all"
       >
-        {language === 'bn' ? 'খেলা শুরু করুন' : 'Start Game'}
+        {!isOnline
+          ? language === 'bn'
+            ? 'অফলাইন ১ বনাম ১ শুরু করুন'
+            : 'Start Offline 1v1'
+          : language === 'bn'
+          ? 'খেলা শুরু করুন'
+          : 'Start Game'}
       </button>
 
       {/* Step B: Stacked Mode Options matching New Game visual layout */}
@@ -395,10 +455,14 @@ export const PlayHubFlow: React.FC<PlayHubFlowProps> = ({
               type="button"
               data-testid="mode-launch-lan"
               onClick={() => launch('lan')}
-              className="w-full min-h-[52px] px-4 py-3 rounded-xl bg-slate-100 dark:bg-[#2B2926] hover:bg-slate-200/80 dark:hover:bg-[#35322E] border border-slate-200 dark:border-white/10 flex items-center justify-center gap-3 text-[15px] font-bold text-slate-900 dark:text-white transition-colors"
+              className="w-full min-h-[52px] px-4 py-3 rounded-xl bg-slate-100 dark:bg-[#2B2926] hover:bg-slate-200/80 dark:hover:bg-[#35322E] border border-slate-200 dark:border-white/10 flex items-center justify-center gap-3 text-[14px] sm:text-[15px] font-bold text-slate-900 dark:text-white transition-colors"
             >
               <Wifi className="w-5 h-5 text-emerald-400 shrink-0" />
-              <span>{language === 'bn' ? 'অফলাইন ল্যান / হটস্পট' : 'Offline LAN / Hotspot'}</span>
+              <span>
+                {language === 'bn'
+                  ? 'অফলাইন ল্যান / হটস্পট (৪ সংখ্যার রুম কোড)'
+                  : 'Offline LAN / Hotspot (4-Digit Room Code)'}
+              </span>
             </button>
 
             {/* Custom Game (Opens Custom Time Picker & Options) */}
@@ -420,11 +484,13 @@ export const PlayHubFlow: React.FC<PlayHubFlowProps> = ({
               type="button"
               data-testid="mode-launch-local"
               onClick={() => launch('local')}
-              className="w-full min-h-[52px] px-4 py-3 rounded-xl bg-slate-100 dark:bg-[#2B2926] hover:bg-slate-200/80 dark:hover:bg-[#35322E] border border-slate-200 dark:border-white/10 flex items-center justify-center gap-3 text-[15px] font-bold text-slate-900 dark:text-white transition-colors"
+              className="w-full min-h-[52px] px-4 py-3 rounded-xl bg-slate-100 dark:bg-[#2B2926] hover:bg-slate-200/80 dark:hover:bg-[#35322E] border border-slate-200 dark:border-white/10 flex items-center justify-center gap-3 text-[14px] sm:text-[15px] font-bold text-slate-900 dark:text-white transition-colors"
             >
               <Handshake className="w-5 h-5 text-[#81B64C] shrink-0" />
               <span>
-                {language === 'bn' ? 'একই ডিভাইসে খেলুন' : 'Play in Person'}
+                {language === 'bn'
+                  ? 'একই ডিভাইসে অফলাইন ১ বনাম ১ (Pass & Play)'
+                  : 'Play in Person · Offline 1v1 (Pass & Play)'}
               </span>
             </button>
 

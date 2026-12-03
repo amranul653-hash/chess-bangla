@@ -35,6 +35,16 @@ import {
   updateLocalStorageLanRoomMatch,
   type LanRelayAction,
 } from '../lib/lan/roomRelay';
+import type { Unsubscribe } from 'firebase/firestore';
+import {
+  cancelFirestoreLanHostRoom,
+  createFirestoreLanHostRoom,
+  isFirestoreLanRelayAvailable,
+  joinFirestoreLanRoom,
+  submitFirestoreLanAction,
+  submitFirestoreLanMove,
+  subscribeFirestoreLanRoom,
+} from '../lib/lan/firestoreLanRelay';
 import {
   isSupabaseLanRelayAvailable,
   openSupabaseLanChannel,
@@ -68,11 +78,13 @@ import type {
 export type LanRole = 'host' | 'guest' | null;
 export type LanTransportMode =
   | 'local_ws'
+  | 'firestore_relay'
   | 'supabase_relay'
   | 'local_storage'
   | 'webrtc'
   | 'bluetooth'
   | null;
+export type LanRelayReachability = 'server' | 'cloud' | 'local_only' | null;
 export type LanJoinRequestStatus = 'idle' | 'sending' | 'waiting_approval' | 'declined' | 'error';
 
 export interface LanGameState {
@@ -107,6 +119,7 @@ export interface LanGameState {
   targetOrigin: string;
   bluetoothDevices: BluetoothDeviceInfo[];
   bluetoothScanning: boolean;
+  relayReachability: LanRelayReachability;
 }
 
 function resolveTabLanPeerId(): string {
@@ -146,6 +159,8 @@ export function useLanGame(
   const peerRef = useRef<LanWebRtcPeer | BluetoothChessPeer | null>(null);
   const broadcastChannelRef = useRef<BroadcastChannel | null>(null);
   const supabaseChannelRef = useRef<SupabaseLanChannelHandle | null>(null);
+  const firestoreUnsubRef = useRef<Unsubscribe | null>(null);
+  const expressReachableRef = useRef<boolean | null>(null);
   const canonicalRelayMatchRef = useRef<LanMatchRoom | null>(null);
   const btScanListenersRef = useRef<Array<{ remove: () => Promise<void> }>>([]);
   const wsRef = useRef<WebSocket | null>(null);
@@ -155,6 +170,7 @@ export function useLanGame(
   const lanPeerIdRef = useRef<string>(resolveTabLanPeerId());
   const pendingOptimisticMoveRef = useRef<{ ply: number; at: number } | null>(null);
   const joinTimeoutRef = useRef<number | null>(null);
+  const relayTimeoutDispatchRef = useRef<((loser: PlayerColor) => void) | null>(null);
   const onGameCompletedRef = useRef(onGameCompleted);
   onGameCompletedRef.current = onGameCompleted;
   const enabled = options?.enabled ?? true;
@@ -191,6 +207,7 @@ export function useLanGame(
     targetOrigin: '',
     bluetoothDevices: [],
     bluetoothScanning: false,
+    relayReachability: null,
   }));
 
   const stateRef = useRef(state);
@@ -203,6 +220,14 @@ export function useLanGame(
       onTimeout: (loser) => {
         if (stateRef.current.transportMode === 'local_ws') return;
         if (stateRef.current.role !== 'host' || stateRef.current.status !== 'playing') return;
+        if (
+          stateRef.current.transportMode === 'firestore_relay' ||
+          stateRef.current.transportMode === 'supabase_relay' ||
+          stateRef.current.transportMode === 'local_storage'
+        ) {
+          relayTimeoutDispatchRef.current?.(loser);
+          return;
+        }
         const res: Exclude<GameResult, '*'> = loser === 'w' ? '0-1' : '1-0';
         endMatch('host_broadcast', res, 'timeout');
       },
@@ -295,6 +320,17 @@ export function useLanGame(
       const handle = supabaseChannelRef.current;
       supabaseChannelRef.current = null;
       void handle.close();
+    }
+  }, []);
+
+  const closeFirestoreSubscription = useCallback(() => {
+    if (firestoreUnsubRef.current) {
+      try {
+        firestoreUnsubRef.current();
+      } catch {
+        // ignore unsubscribe errors
+      }
+      firestoreUnsubRef.current = null;
     }
   }, []);
 
@@ -665,6 +701,53 @@ export function useLanGame(
     [clearJoinTimeout, closeBroadcastChannel, closeSupabaseChannel]
   );
 
+  const attachFirestoreRoomListener = useCallback(
+    (code: string) => {
+      closeFirestoreSubscription();
+      firestoreUnsubRef.current = subscribeFirestoreLanRoom(code, {
+        onMatchState: (match, isInitialStart) => {
+          const cur = stateRef.current;
+          // If Express local_ws is already hosting/playing a non-Firestore match, do not clobber it
+          if (
+            cur.transportMode === 'local_ws' &&
+            (cur.status === 'playing' || cur.status === 'ended') &&
+            cur.lanMatchId &&
+            !cur.lanMatchId.startsWith('lan-fs-')
+          ) {
+            return;
+          }
+          applyMatchSnapshotRef.current(
+            match,
+            cur.status === 'pairing' || isInitialStart,
+            'firestore_relay'
+          );
+        },
+        onRoomDeleted: () => {
+          const cur = stateRef.current;
+          if (
+            cur.role === 'guest' &&
+            cur.status === 'pairing' &&
+            cur.transportMode === 'firestore_relay'
+          ) {
+            clearJoinTimeout();
+            closeFirestoreSubscription();
+            setState((p) => ({
+              ...p,
+              role: null,
+              transportMode: null,
+              status: 'setup',
+              connectionState: 'idle',
+              hostingCode: null,
+              joinRequestStatus: 'error',
+              errorCode: 'HOST_CANCELLED',
+            }));
+          }
+        },
+      });
+    },
+    [clearJoinTimeout, closeFirestoreSubscription]
+  );
+
   // ---------------------------------------------------------------------------
   // Real-time Express WebSocket + Discovery Polling
   // ---------------------------------------------------------------------------
@@ -683,7 +766,32 @@ export function useLanGame(
     const refreshHosts = async () => {
       try {
         const res = await fetch(`${origin}/api/lan/hosts`);
-        if (!res.ok || disposed) return;
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json') || disposed) {
+          expressReachableRef.current = false;
+          const localRooms = listLocalStorageLanHosts(lanPeerIdRef.current).map((r) => ({
+            code: r.code,
+            hostPlayerId: r.hostPeerId,
+            hostName: r.hostName,
+            timeControlId: r.timeControlId,
+            status: 'hosting' as const,
+            createdAt: r.createdAt,
+            localUrls: [],
+          }));
+          if (!disposed) {
+            setState((prev) => ({
+              ...prev,
+              discoveredHosts: localRooms,
+              relayReachability:
+                prev.relayReachability ??
+                (isFirestoreLanRelayAvailable() || isSupabaseLanRelayAvailable()
+                  ? 'cloud'
+                  : 'local_only'),
+            }));
+          }
+          return;
+        }
+        expressReachableRef.current = true;
         const data = (await res.json()) as {
           hosts?: DiscoverableLanHost[];
           localIps?: string[];
@@ -711,8 +819,10 @@ export function useLanGame(
           ...prev,
           discoveredHosts: merged,
           localIps: data.localIps ?? prev.localIps,
+          relayReachability: prev.relayReachability ?? 'server',
         }));
       } catch {
+        expressReachableRef.current = false;
         const localRooms = listLocalStorageLanHosts(lanPeerIdRef.current).map((r) => ({
           code: r.code,
           hostPlayerId: r.hostPeerId,
@@ -722,8 +832,16 @@ export function useLanGame(
           createdAt: r.createdAt,
           localUrls: [],
         }));
-        if (!disposed && localRooms.length > 0) {
-          setState((prev) => ({ ...prev, discoveredHosts: localRooms }));
+        if (!disposed) {
+          setState((prev) => ({
+            ...prev,
+            discoveredHosts: localRooms.length > 0 ? localRooms : prev.discoveredHosts,
+            relayReachability:
+              prev.relayReachability ??
+              (isFirestoreLanRelayAvailable() || isSupabaseLanRelayAvailable()
+                ? 'cloud'
+                : 'local_only'),
+          }));
         }
       }
     };
@@ -992,10 +1110,20 @@ export function useLanGame(
     }));
     try {
       const res = await fetchWithTimeout(`${base}/api/lan/hosts`, undefined, 3500);
-      if (!res.ok) {
-        setState((prev) => ({ ...prev, discoveredHosts: localRooms }));
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        expressReachableRef.current = false;
+        setState((prev) => ({
+          ...prev,
+          discoveredHosts: localRooms,
+          relayReachability:
+            isFirestoreLanRelayAvailable() || isSupabaseLanRelayAvailable()
+              ? 'cloud'
+              : 'local_only',
+        }));
         return localRooms;
       }
+      expressReachableRef.current = true;
       const data = (await res.json()) as {
         hosts?: DiscoverableLanHost[];
         localIps?: string[];
@@ -1008,21 +1136,73 @@ export function useLanGame(
         ...prev,
         discoveredHosts: filtered,
         localIps: data.localIps ?? prev.localIps,
+        relayReachability: 'server',
       }));
       return filtered;
     } catch {
-      setState((prev) => ({ ...prev, discoveredHosts: localRooms }));
+      expressReachableRef.current = false;
+      setState((prev) => ({
+        ...prev,
+        discoveredHosts: localRooms,
+        relayReachability:
+          isFirestoreLanRelayAvailable() || isSupabaseLanRelayAvailable()
+            ? 'cloud'
+            : 'local_only',
+      }));
       return localRooms;
     }
   }, []);
 
   // ---------------------------------------------------------------------------
-  // Host Creation (Server + Supabase + localStorage Fallback)
+  // Host Creation (Server + Firestore + Supabase + localStorage Fallback)
   // ---------------------------------------------------------------------------
   const startOfflineRelayHost = useCallback(
-    (cleanName: string, timeControlId: TimeControlId, presetCode?: string) => {
-      const code = presetCode || generateFourDigitRoomCode();
+    async (cleanName: string, timeControlId: TimeControlId, presetCode?: string) => {
       canonicalRelayMatchRef.current = null;
+
+      if (isFirestoreLanRelayAvailable()) {
+        const fsCreated = await createFirestoreLanHostRoom({
+          hostPeerId: lanPeerIdRef.current,
+          hostName: cleanName,
+          timeControlId,
+          exactCode: presetCode,
+        });
+        if (fsCreated.ok) {
+          saveLocalStorageLanHost({
+            code: fsCreated.code,
+            hostPeerId: lanPeerIdRef.current,
+            hostName: cleanName,
+            timeControlId,
+            status: 'hosting',
+            match: null,
+          });
+          attachRoomRelayChannels({
+            code: fsCreated.code,
+            role: 'host',
+            localName: cleanName,
+            timeControlId,
+          });
+          attachFirestoreRoomListener(fsCreated.code);
+          setState((prev) => ({
+            ...prev,
+            transportMode: 'firestore_relay',
+            relayReachability: 'cloud',
+            role: 'host',
+            localName: cleanName,
+            localColor: 'w',
+            timeControlId,
+            status: 'pairing',
+            connectionState: 'waiting_for_player',
+            errorCode: null,
+            hostingCode: fsCreated.code,
+            hostingUrls: [],
+            pendingJoinRequest: null,
+          }));
+          return;
+        }
+      }
+
+      const code = presetCode || generateFourDigitRoomCode();
       saveLocalStorageLanHost({
         code,
         hostPeerId: lanPeerIdRef.current,
@@ -1037,12 +1217,12 @@ export function useLanGame(
         localName: cleanName,
         timeControlId,
       });
-      const relayMode: LanTransportMode = isSupabaseLanRelayAvailable()
-        ? 'supabase_relay'
-        : 'local_storage';
+      const hasSupa = isSupabaseLanRelayAvailable();
+      const relayMode: LanTransportMode = hasSupa ? 'supabase_relay' : 'local_storage';
       setState((prev) => ({
         ...prev,
         transportMode: relayMode,
+        relayReachability: hasSupa ? 'cloud' : 'local_only',
         role: 'host',
         localName: cleanName,
         localColor: 'w',
@@ -1055,7 +1235,7 @@ export function useLanGame(
         pendingJoinRequest: null,
       }));
     },
-    [attachRoomRelayChannels]
+    [attachFirestoreRoomListener, attachRoomRelayChannels]
   );
 
   const createLocalHostGame = useCallback(
@@ -1064,6 +1244,7 @@ export function useLanGame(
       clearJoinTimeout();
       closeBroadcastChannel();
       closeSupabaseChannel();
+      closeFirestoreSubscription();
       canonicalRelayMatchRef.current = null;
       peerRef.current?.close();
       peerRef.current = null;
@@ -1103,9 +1284,11 @@ export function useLanGame(
           : {};
         if (!res.ok || !data.host) {
           if (res.status === 404 || !contentType.includes('application/json')) {
-            startOfflineRelayHost(cleanName, params.timeControlId);
+            expressReachableRef.current = false;
+            await startOfflineRelayHost(cleanName, params.timeControlId);
             return;
           }
+          expressReachableRef.current = true;
           setState((prev) => ({
             ...prev,
             role: null,
@@ -1116,8 +1299,11 @@ export function useLanGame(
           }));
           return;
         }
+
+        expressReachableRef.current = true;
         const hostInfo = data.host as DiscoverableLanHost;
-        // Mirror room to localStorage + BroadcastChannel + Supabase Realtime so cross-network fallback works with exact same 4-digit code!
+        // Mirror room across localStorage + BroadcastChannel + Supabase + Firestore (if signed in)
+        // so another device on static preview / different instance can still join using this exact 4-digit code!
         saveLocalStorageLanHost({
           code: hostInfo.code,
           hostPeerId: lanPeerIdRef.current,
@@ -1133,8 +1319,28 @@ export function useLanGame(
           timeControlId: params.timeControlId,
         });
 
+        if (isFirestoreLanRelayAvailable()) {
+          void createFirestoreLanHostRoom({
+            hostPeerId: lanPeerIdRef.current,
+            hostName: cleanName,
+            timeControlId: params.timeControlId,
+            exactCode: hostInfo.code,
+          })
+            .then((fsRes) => {
+              if (
+                fsRes.ok &&
+                stateRef.current.hostingCode === hostInfo.code &&
+                stateRef.current.status === 'pairing'
+              ) {
+                attachFirestoreRoomListener(hostInfo.code);
+              }
+            })
+            .catch(() => undefined);
+        }
+
         setState((prev) => ({
           ...prev,
+          relayReachability: 'server',
           hostingCode: hostInfo.code,
           hostingUrls: hostInfo.localUrls ?? [],
           localIps: data.localIps ?? prev.localIps,
@@ -1149,24 +1355,27 @@ export function useLanGame(
           );
         }
       } catch {
-        startOfflineRelayHost(cleanName, params.timeControlId);
+        expressReachableRef.current = false;
+        await startOfflineRelayHost(cleanName, params.timeControlId);
       }
     },
     [
+      attachFirestoreRoomListener,
       attachRoomRelayChannels,
       buildLanHeaders,
       clearJoinTimeout,
       closeBroadcastChannel,
+      closeFirestoreSubscription,
       closeSupabaseChannel,
       startOfflineRelayHost,
     ]
   );
 
   // ---------------------------------------------------------------------------
-  // Guest Join (Server -> localStorage -> Supabase Realtime / BroadcastChannel)
+  // Guest Join (Server -> localStorage -> Firestore -> Supabase / BroadcastChannel)
   // ---------------------------------------------------------------------------
   const joinOfflineRelayFallback = useCallback(
-    (hostCode: string, cleanName: string) => {
+    async (hostCode: string, cleanName: string, expressAvailable: boolean) => {
       // Step 1: Check synchronous localStorage room store immediately
       const localAttempt = joinLocalStorageLanRoom({
         rawCode: hostCode,
@@ -1219,9 +1428,71 @@ export function useLanGame(
         return;
       }
 
-      // Step 2: Check BroadcastChannel + Supabase Realtime channel
+      // Step 2: Try Firestore 4-digit room relay if signed in & online
+      if (isFirestoreLanRelayAvailable()) {
+        try {
+          const fsJoin = await joinFirestoreLanRoom({
+            rawCode: hostCode,
+            joinerPeerId: lanPeerIdRef.current,
+            joinerName: cleanName,
+          });
+          if (fsJoin.ok) {
+            attachFirestoreRoomListener(fsJoin.code);
+            applyMatchSnapshotRef.current(fsJoin.match, true, 'firestore_relay');
+            setState((prev) => ({
+              ...prev,
+              relayReachability: expressAvailable ? 'server' : 'cloud',
+            }));
+            return;
+          }
+          if (fsJoin.code === 'SAME_SESSION') {
+            setState((prev) => ({
+              ...prev,
+              role: null,
+              transportMode: null,
+              status: 'setup',
+              connectionState: 'idle',
+              joinRequestStatus: 'error',
+              errorCode: 'Cannot join your own hosted match from the same session',
+            }));
+            return;
+          }
+          if (fsJoin.code === 'ALREADY_STARTED') {
+            setState((prev) => ({
+              ...prev,
+              role: null,
+              transportMode: null,
+              status: 'setup',
+              connectionState: 'idle',
+              joinRequestStatus: 'error',
+              errorCode: 'This hosted match is already in progress',
+            }));
+            return;
+          }
+        } catch {
+          // Fall through to BroadcastChannel / Supabase Realtime
+        }
+      }
+
+      // Step 3: Check BroadcastChannel + Supabase Realtime channel
       const hasSupa = isSupabaseLanRelayAvailable();
       const hasBc = typeof BroadcastChannel !== 'undefined';
+
+      const computeMissErrorCode = (): string => {
+        if (!expressAvailable && typeof navigator !== 'undefined' && navigator.onLine === false) {
+          return 'OFFLINE_NO_NETWORK';
+        }
+        if (!expressAvailable && !isFirestoreLanRelayAvailable() && !hasSupa) {
+          return 'HOST_NOT_FOUND_SIGN_IN_HINT';
+        }
+        return 'HOST_NOT_FOUND';
+      };
+
+      const computedReachability: LanRelayReachability = expressAvailable
+        ? 'server'
+        : isFirestoreLanRelayAvailable() || hasSupa
+        ? 'cloud'
+        : 'local_only';
 
       if (!hasSupa && !hasBc) {
         setState((prev) => ({
@@ -1231,7 +1502,8 @@ export function useLanGame(
           status: 'setup',
           connectionState: 'idle',
           joinRequestStatus: 'error',
-          errorCode: 'HOST_NOT_FOUND',
+          relayReachability: computedReachability,
+          errorCode: computeMissErrorCode(),
         }));
         return;
       }
@@ -1246,6 +1518,7 @@ export function useLanGame(
       setState((prev) => ({
         ...prev,
         transportMode: hasSupa ? 'supabase_relay' : 'local_storage',
+        relayReachability: computedReachability,
         role: 'guest',
         localName: cleanName,
         localColor: 'b',
@@ -1279,12 +1552,19 @@ export function useLanGame(
             connectionState: 'idle',
             hostingCode: null,
             joinRequestStatus: 'error',
-            errorCode: 'HOST_NOT_FOUND',
+            relayReachability: computedReachability,
+            errorCode: computeMissErrorCode(),
           }));
         }
       }, hasSupa ? 3500 : 850);
     },
-    [attachRoomRelayChannels, clearJoinTimeout, closeBroadcastChannel, closeSupabaseChannel]
+    [
+      attachFirestoreRoomListener,
+      attachRoomRelayChannels,
+      clearJoinTimeout,
+      closeBroadcastChannel,
+      closeSupabaseChannel,
+    ]
   );
 
   const sendJoinHostRequest = useCallback(
@@ -1392,19 +1672,21 @@ export function useLanGame(
           4500
         );
         const contentType = res.headers.get('content-type') || '';
-        const data = contentType.includes('application/json')
-          ? await res.json().catch(() => ({}))
-          : {};
+        const isJson = contentType.includes('application/json');
+        const data = isJson ? await res.json().catch(() => ({})) : {};
 
         if (!res.ok) {
-          if (
-            (res.status === 404 || !contentType.includes('application/json')) &&
-            !targetOrigin &&
-            parsed.kind === 'code'
-          ) {
-            joinOfflineRelayFallback(hostCode, cleanName);
+          if (res.status === 404 && !targetOrigin && parsed.kind === 'code') {
+            expressReachableRef.current = isJson;
+            await joinOfflineRelayFallback(hostCode, cleanName, isJson);
             return;
           }
+          if (!isJson && !targetOrigin && parsed.kind === 'code') {
+            expressReachableRef.current = false;
+            await joinOfflineRelayFallback(hostCode, cleanName, false);
+            return;
+          }
+          expressReachableRef.current = isJson;
           setState((prev) => ({
             ...prev,
             role: null,
@@ -1417,6 +1699,7 @@ export function useLanGame(
           return;
         }
 
+        expressReachableRef.current = true;
         if (data.instant && data.match) {
           applyMatchSnapshotRef.current(data.match as LanMatchRoom, true, 'local_ws');
           return;
@@ -1426,6 +1709,7 @@ export function useLanGame(
         setState((prev) => ({
           ...prev,
           transportMode: 'local_ws',
+          relayReachability: 'server',
           role: 'guest',
           localColor: 'b',
           remoteName: hostObj?.hostName ?? prev.remoteName,
@@ -1444,7 +1728,8 @@ export function useLanGame(
         }
       } catch {
         if (!targetOrigin && hostCode && parsed.kind === 'code') {
-          joinOfflineRelayFallback(hostCode, cleanName);
+          expressReachableRef.current = false;
+          await joinOfflineRelayFallback(hostCode, cleanName, false);
           return;
         }
         setState((prev) => ({
@@ -1992,6 +2277,40 @@ export function useLanGame(
       const code = cur.hostingCode;
       if (!code) return false;
 
+      if (cur.transportMode === 'firestore_relay') {
+        const baseMatch = canonicalRelayMatchRef.current;
+        if (baseMatch) {
+          const preview = applyLanMatchActionPure(baseMatch, {
+            playerId: lanPeerIdRef.current,
+            action,
+          });
+          if (!preview.ok) return false;
+          const activePreview = preview.rematchMatch ?? preview.match;
+          applyMatchSnapshotRef.current(
+            activePreview,
+            Boolean(preview.rematchMatch),
+            'firestore_relay'
+          );
+        }
+        void submitFirestoreLanAction({
+          rawCode: code,
+          playerId: lanPeerIdRef.current,
+          action,
+        })
+          .then((res) => {
+            if (res.ok) {
+              const activeMatch = res.rematchMatch ?? res.match;
+              applyMatchSnapshotRef.current(
+                activeMatch,
+                Boolean(res.rematchMatch),
+                'firestore_relay'
+              );
+            }
+          })
+          .catch(() => undefined);
+        return true;
+      }
+
       if (cur.transportMode === 'local_storage') {
         const res = applyLocalStorageLanAction({
           rawCode: code,
@@ -2052,6 +2371,10 @@ export function useLanGame(
     []
   );
 
+  relayTimeoutDispatchRef.current = (loser: PlayerColor) => {
+    void postRelayAction({ type: 'timeout', loser });
+  };
+
   const makeLanMove = (from: Square, to: Square, promotion?: 'q' | 'r' | 'b' | 'n'): boolean => {
     const cur = stateRef.current;
     if (cur.status !== 'playing') return false;
@@ -2107,6 +2430,35 @@ export function useLanGame(
         }
       };
       void submitMove();
+      return true;
+    }
+
+    if (cur.transportMode === 'firestore_relay' && cur.hostingCode) {
+      const code = cur.hostingCode;
+      pendingOptimisticMoveRef.current = { ply: outcome.record.ply, at: Date.now() };
+      recordMove(cur.localColor, outcome.record.ply);
+      setState((p) => ({
+        ...p,
+        fen: outcome.nextFen,
+        moves: [...p.moves, outcome.record!],
+        lastMove: { from, to },
+        incomingDrawOffer: false,
+        outgoingDrawOffer: false,
+      }));
+
+      void submitFirestoreLanMove({
+        rawCode: code,
+        playerId: lanPeerIdRef.current,
+        from,
+        to,
+        promotion,
+      })
+        .then((res) => {
+          if (res.ok) {
+            applyMatchSnapshotRef.current(res.match, false, 'firestore_relay');
+          }
+        })
+        .catch(() => undefined);
       return true;
     }
 
@@ -2229,7 +2581,7 @@ export function useLanGame(
       void postLocalWsAction({ type: 'chat', id, text: clean });
       return true;
     }
-    if (mode === 'local_storage' || mode === 'supabase_relay') {
+    if (mode === 'firestore_relay' || mode === 'local_storage' || mode === 'supabase_relay') {
       return postRelayAction({ type: 'chat', id, text: clean });
     }
 
@@ -2265,7 +2617,7 @@ export function useLanGame(
       void postLocalWsAction({ type: 'emoji', id, reactionId: reaction.id });
       return true;
     }
-    if (mode === 'local_storage' || mode === 'supabase_relay') {
+    if (mode === 'firestore_relay' || mode === 'local_storage' || mode === 'supabase_relay') {
       return postRelayAction({ type: 'emoji', id, reactionId: reaction.id });
     }
 
@@ -2301,7 +2653,7 @@ export function useLanGame(
       void postLocalWsAction({ type: 'resign' });
       return;
     }
-    if (mode === 'local_storage' || mode === 'supabase_relay') {
+    if (mode === 'firestore_relay' || mode === 'local_storage' || mode === 'supabase_relay') {
       postRelayAction({ type: 'resign' });
       return;
     }
@@ -2317,7 +2669,7 @@ export function useLanGame(
       void postLocalWsAction({ type: 'abort' });
       return;
     }
-    if (mode === 'local_storage' || mode === 'supabase_relay') {
+    if (mode === 'firestore_relay' || mode === 'local_storage' || mode === 'supabase_relay') {
       postRelayAction({ type: 'abort' });
       return;
     }
@@ -2330,7 +2682,7 @@ export function useLanGame(
       void postLocalWsAction({ type: 'draw_offer' });
       return;
     }
-    if (mode === 'local_storage' || mode === 'supabase_relay') {
+    if (mode === 'firestore_relay' || mode === 'local_storage' || mode === 'supabase_relay') {
       postRelayAction({ type: 'draw_offer' });
       return;
     }
@@ -2344,7 +2696,7 @@ export function useLanGame(
       void postLocalWsAction({ type: 'draw_response', accepted });
       return;
     }
-    if (mode === 'local_storage' || mode === 'supabase_relay') {
+    if (mode === 'firestore_relay' || mode === 'local_storage' || mode === 'supabase_relay') {
       postRelayAction({ type: 'draw_response', accepted });
       return;
     }
@@ -2362,7 +2714,7 @@ export function useLanGame(
       void postLocalWsAction({ type: 'rematch_request' });
       return;
     }
-    if (mode === 'local_storage' || mode === 'supabase_relay') {
+    if (mode === 'firestore_relay' || mode === 'local_storage' || mode === 'supabase_relay') {
       postRelayAction({ type: 'rematch_request' });
       return;
     }
@@ -2376,7 +2728,7 @@ export function useLanGame(
       void postLocalWsAction({ type: 'rematch_response', accepted });
       return;
     }
-    if (mode === 'local_storage' || mode === 'supabase_relay') {
+    if (mode === 'firestore_relay' || mode === 'local_storage' || mode === 'supabase_relay') {
       postRelayAction({ type: 'rematch_response', accepted });
       return;
     }
@@ -2425,6 +2777,7 @@ export function useLanGame(
           headers: buildLanHeaders(cur.localName),
         }).catch(() => undefined);
       }
+      void cancelFirestoreLanHostRoom(cur.hostingCode);
       removeLocalStorageLanRoom(cur.hostingCode, lanPeerIdRef.current);
       const cancelMsg: SupabaseLanEvent = {
         type: 'host_cancelled',
@@ -2439,6 +2792,7 @@ export function useLanGame(
     pendingOptimisticMoveRef.current = null;
     closeBroadcastChannel();
     closeSupabaseChannel();
+    closeFirestoreSubscription();
     void cleanupBtScanListeners();
     if (isNativeAndroidBluetoothSupported()) {
       void getBluetoothChessPlugin().stopScan().catch(() => undefined);
@@ -2467,6 +2821,7 @@ export function useLanGame(
     cleanupBtScanListeners,
     clearJoinTimeout,
     closeBroadcastChannel,
+    closeFirestoreSubscription,
     closeSupabaseChannel,
     setPaused,
   ]);
@@ -2476,10 +2831,17 @@ export function useLanGame(
       clearJoinTimeout();
       closeBroadcastChannel();
       closeSupabaseChannel();
+      closeFirestoreSubscription();
       void cleanupBtScanListeners();
       peerRef.current?.close();
     };
-  }, [cleanupBtScanListeners, clearJoinTimeout, closeBroadcastChannel, closeSupabaseChannel]);
+  }, [
+    cleanupBtScanListeners,
+    clearJoinTimeout,
+    closeBroadcastChannel,
+    closeFirestoreSubscription,
+    closeSupabaseChannel,
+  ]);
 
   return {
     state,

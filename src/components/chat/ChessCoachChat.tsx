@@ -219,8 +219,8 @@ export const ChessCoachChat: React.FC = () => {
     <div
       className={`fixed z-50 transition-all ${
         open
-          ? 'bottom-3 right-3 sm:bottom-5 sm:right-5'
-          : `bottom-[70px] lg:bottom-5 right-3 sm:right-5 ${
+          ? 'bottom-6 right-3 sm:bottom-6 sm:right-5'
+          : `bottom-[92px] lg:bottom-5 right-3 sm:right-5 ${
               immersivePlayActive ? 'hidden lg:block' : 'block'
             }`
       }`}
@@ -242,7 +242,7 @@ export const ChessCoachChat: React.FC = () => {
           aria-modal="false"
           aria-label={language === 'bn' ? 'কোচ আরিফ' : 'Coach Arif'}
           data-testid="coach-chat-panel"
-          className="w-[calc(100vw-1.5rem)] sm:w-[410px] h-[min(560px,calc(100dvh-5rem))] lg:h-[min(610px,calc(100dvh-3.5rem))] rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#10192B] text-slate-900 dark:text-slate-100 shadow-2xl flex flex-col overflow-hidden"
+          className="w-[calc(100vw-1.5rem)] sm:w-[410px] h-[min(560px,calc(100dvh-6rem))] lg:h-[min(610px,calc(100dvh-3.5rem))] rounded-2xl border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-[#10192B] text-slate-900 dark:text-slate-100 shadow-2xl flex flex-col overflow-hidden"
         >
           {/* Header */}
           <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] flex items-center justify-between gap-2 shrink-0">

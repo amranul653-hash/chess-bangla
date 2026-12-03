@@ -29,6 +29,7 @@ export interface OfflineLanGameModalProps {
   }) => void;
   onScanBluetooth?: () => void;
   onConnectBluetooth?: (address: string, playerName: string) => void;
+  onSwitchToLocalPassAndPlay?: () => void;
   onLeave: () => void;
 }
 
@@ -47,6 +48,7 @@ export const OfflineLanGameModal: React.FC<OfflineLanGameModalProps> = ({
   onStartBluetoothHost,
   onScanBluetooth,
   onConnectBluetooth,
+  onSwitchToLocalPassAndPlay,
   onLeave,
 }) => {
   const { language, t } = useApp();
@@ -107,6 +109,14 @@ export const OfflineLanGameModal: React.FC<OfflineLanGameModalProps> = ({
           onStartBluetoothHost={onStartBluetoothHost}
           onScanBluetooth={onScanBluetooth}
           onConnectBluetooth={onConnectBluetooth}
+          onSwitchToLocalPassAndPlay={
+            onSwitchToLocalPassAndPlay
+              ? () => {
+                  onClose();
+                  onSwitchToLocalPassAndPlay();
+                }
+              : undefined
+          }
           onLeave={onLeave}
         />
 

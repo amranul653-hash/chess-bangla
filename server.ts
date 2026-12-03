@@ -488,8 +488,8 @@ async function startServer() {
 
     try {
       const verified = await verifyFirebaseIdToken(parsed.data.idToken, [
-        process.env.VITE_FIREBASE_PROJECT_ID || 'chessbangla-77a0c',
         firebaseConfig.projectId,
+        process.env.VITE_FIREBASE_PROJECT_ID || '',
       ]);
       let user = usersById.get(verified.uid) ?? usersByEmail.get(verified.email);
 

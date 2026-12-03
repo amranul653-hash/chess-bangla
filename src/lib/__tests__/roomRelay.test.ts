@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
+  applyLanMatchActionPure,
   applyLocalStorageLanAction,
   applyLocalStorageLanMove,
+  buildLanMatchRoom,
   getLocalStorageLanRoom,
   joinLocalStorageLanRoom,
   listLocalStorageLanHosts,
@@ -11,6 +15,12 @@ import {
   shouldAcceptIncomingMatchState,
   type StorageLike,
 } from '../lan/roomRelay';
+import {
+  firestoreDocToLanMatchRoom,
+  sanitizeChatMessagesForFirestore,
+  sanitizeMovesForFirestore,
+  type FirestoreLanRoomDoc,
+} from '../lan/firestoreLanCodec';
 import {
   cancelLanHostSession,
   createLanHostSession,
@@ -314,4 +324,128 @@ test('shouldAcceptIncomingMatchState rejects stale polling snapshots while allow
     }),
     true
   );
+});
+
+test('applyLanMatchActionPure handles timeout cleanly for white and black', () => {
+  const match = buildLanMatchRoom({
+    hostCode: '3141',
+    whitePlayerId: 'w1',
+    blackPlayerId: 'b1',
+    whiteName: 'White',
+    blackName: 'Black',
+    timeControlId: '3m',
+    nowMs: 1000,
+  });
+
+  const whiteLost = applyLanMatchActionPure(match, {
+    playerId: 'b1',
+    action: { type: 'timeout', loser: 'w' },
+    nowMs: 2000,
+  });
+  assert.equal(whiteLost.ok, true);
+  if (whiteLost.ok) {
+    assert.equal(whiteLost.match.status, 'ended');
+    assert.equal(whiteLost.match.result, '0-1');
+    assert.equal(whiteLost.match.reason, 'timeout');
+    assert.equal(whiteLost.match.whiteMs, 0);
+  }
+
+  const blackLost = applyLanMatchActionPure(match, {
+    playerId: 'w1',
+    action: { type: 'timeout', loser: 'b' },
+    nowMs: 2500,
+  });
+  assert.equal(blackLost.ok, true);
+  if (blackLost.ok) {
+    assert.equal(blackLost.match.status, 'ended');
+    assert.equal(blackLost.match.result, '1-0');
+    assert.equal(blackLost.match.reason, 'timeout');
+    assert.equal(blackLost.match.blackMs, 0);
+  }
+});
+
+test('firestoreLanCodec maps unlimited clocks, empty strings, lastMove, and strips undefined fields', () => {
+  const docData: FirestoreLanRoomDoc = {
+    code: '6204',
+    id: 'lan-fs-6204-1000',
+    whiteUserId: 'uid-w',
+    blackUserId: 'uid-b',
+    whitePeerId: 'peer-w',
+    blackPeerId: 'peer-b',
+    whiteName: 'Tanim',
+    blackName: 'Rafi',
+    timeControlId: 'unlimited',
+    status: 'playing',
+    result: '*',
+    reason: '',
+    fen: 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1',
+    moves: [],
+    lastMoveFrom: 'e2',
+    lastMoveTo: 'e4',
+    whiteMs: -1,
+    blackMs: -1,
+    lastMoveAt: 5555,
+    drawOfferFrom: '',
+    rematchFrom: '',
+    chatMessages: [],
+    createdAt: { toMillis: () => 4444 },
+  };
+
+  const mapped = firestoreDocToLanMatchRoom(docData);
+  assert.equal(mapped.whiteMs, null);
+  assert.equal(mapped.blackMs, null);
+  assert.equal(mapped.reason, null);
+  assert.equal(mapped.drawOfferFrom, null);
+  assert.equal(mapped.rematchFrom, null);
+  assert.deepEqual(mapped.lastMove, { from: 'e2', to: 'e4' });
+  assert.equal(mapped.createdAt, 4444);
+
+  const sanitizedMoves = sanitizeMovesForFirestore([
+    {
+      ply: 1,
+      san: 'e4',
+      from: 'e2',
+      to: 'e4',
+      color: 'w',
+      piece: 'p',
+      fenAfter: docData.fen,
+      timestamp: 5555,
+      captured: undefined,
+      promotion: undefined,
+    },
+  ]);
+  assert.equal(sanitizedMoves[0].piece, 'p');
+  assert.equal('captured' in sanitizedMoves[0], false);
+  assert.equal('promotion' in sanitizedMoves[0], false);
+
+  const sanitizedChat = sanitizeChatMessagesForFirestore([
+    {
+      id: 'c1',
+      kind: 'chat',
+      senderId: 'peer-w',
+      senderName: 'Tanim',
+      senderColor: 'w',
+      text: 'Hello',
+      createdAt: 5555,
+      emoji: undefined,
+      reactionId: undefined,
+      systemEvent: undefined,
+      systemMeta: { whiteName: 'Tanim', reason: undefined },
+    },
+  ]);
+  assert.equal('emoji' in sanitizedChat[0], false);
+  assert.equal('reactionId' in sanitizedChat[0], false);
+  assert.equal('systemEvent' in sanitizedChat[0], false);
+  assert.equal(sanitizedChat[0].systemMeta?.whiteName, 'Tanim');
+  assert.equal('reason' in (sanitizedChat[0].systemMeta ?? {}), false);
+});
+
+test('firebase-applet-config.json matches expected project and firestoreDatabaseId', () => {
+  const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
+  const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+    projectId?: string;
+    firestoreDatabaseId?: string;
+  };
+  assert.equal(raw.projectId, 'gen-lang-client-0116260145');
+  assert.equal(raw.firestoreDatabaseId, 'ai-studio-chess-4f84ed26-359b-4678-a0b9-079f8c4704c0');
 });

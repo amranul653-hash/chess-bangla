@@ -46,7 +46,8 @@ export type LanRelayAction =
   | { type: 'rematch_request' }
   | { type: 'rematch_response'; accepted: boolean }
   | { type: 'chat'; id: string; text: string }
-  | { type: 'emoji'; id: string; reactionId: string };
+  | { type: 'emoji'; id: string; reactionId: string }
+  | { type: 'timeout'; loser: PlayerColor };
 
 function getDefaultStorage(): StorageLike | null {
   if (typeof window === 'undefined') return null;
@@ -352,6 +353,26 @@ export function applyLanMatchActionPure(
           chatMessages: appendChatMessageIdempotent(
             match.chatMessages,
             createSystemChatMessage('match_ended', { result: '1/2-1/2', reason: 'aborted' })
+          ),
+        },
+      };
+    }
+    case 'timeout': {
+      if (match.status !== 'playing') return { ok: false, error: 'Match ended' };
+      const winner: Exclude<GameResult, '*'> = act.loser === 'w' ? '0-1' : '1-0';
+      return {
+        ok: true,
+        match: {
+          ...match,
+          status: 'ended',
+          result: winner,
+          reason: 'timeout',
+          whiteMs: act.loser === 'w' ? 0 : match.whiteMs,
+          blackMs: act.loser === 'b' ? 0 : match.blackMs,
+          drawOfferFrom: null,
+          chatMessages: appendChatMessageIdempotent(
+            match.chatMessages,
+            createSystemChatMessage('match_ended', { result: winner, reason: 'timeout' })
           ),
         },
       };

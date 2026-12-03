@@ -420,6 +420,150 @@
         "createdAtMs",
         "createdAt"
       ]
+    },
+    "LanRoomDoc": {
+      "title": "LanRoomDoc",
+      "description": "Synchronized 4-digit room code 1v1 match state for cross-device play",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[0-9]{4}$"
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "whiteUserId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "blackUserId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^$|^[a-zA-Z0-9_\\-]+$"
+        },
+        "whitePeerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "blackPeerId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "pattern": "^$|^[a-zA-Z0-9_\\-]+$"
+        },
+        "whiteName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "blackName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20
+        },
+        "timeControlId": {
+          "type": "string",
+          "enum": ["10m", "5m", "3m", "15_10", "unlimited"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["hosting", "playing", "ended"]
+        },
+        "result": {
+          "type": "string",
+          "enum": ["*", "1-0", "0-1", "1/2-1/2"]
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 40
+        },
+        "fen": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 150
+        },
+        "moves": {
+          "type": "array",
+          "description": "Ordered array of move records up to 500 plies"
+        },
+        "lastMoveFrom": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2
+        },
+        "lastMoveTo": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 2
+        },
+        "whiteMs": {
+          "type": "integer"
+        },
+        "blackMs": {
+          "type": "integer"
+        },
+        "lastMoveAt": {
+          "type": "number"
+        },
+        "drawOfferFrom": {
+          "type": "string",
+          "enum": ["", "w", "b"]
+        },
+        "rematchFrom": {
+          "type": "string",
+          "enum": ["", "w", "b"]
+        },
+        "chatMessages": {
+          "type": "array",
+          "description": "Bounded recent chat and system messages up to 100 entries"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "code",
+        "id",
+        "whiteUserId",
+        "blackUserId",
+        "whitePeerId",
+        "blackPeerId",
+        "whiteName",
+        "blackName",
+        "timeControlId",
+        "status",
+        "result",
+        "reason",
+        "fen",
+        "moves",
+        "lastMoveFrom",
+        "lastMoveTo",
+        "whiteMs",
+        "blackMs",
+        "lastMoveAt",
+        "drawOfferFrom",
+        "rematchFrom",
+        "chatMessages",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -454,6 +598,10 @@
     "/online_games/{gameId}/chat/{messageId}": {
       "schema": { "$ref": "#/entities/OnlineGameChatMessage" },
       "description": "In-game chat and emoji reaction messages for an online match"
+    },
+    "/lan_rooms/{roomCode}": {
+      "schema": { "$ref": "#/entities/LanRoomDoc" },
+      "description": "4-digit room code relay documents for cross-device 1v1 games"
     }
   }
 }

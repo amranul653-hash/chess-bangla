@@ -1940,6 +1940,13 @@ export const PlayPage: React.FC = () => {
             onStartBluetoothHost={(p) => void lanHook.startBluetoothHost(p)}
             onScanBluetooth={() => void lanHook.scanBluetoothDevices()}
             onConnectBluetooth={(addr, name) => void lanHook.connectBluetoothDevice(addr, name)}
+            onSwitchToLocalPassAndPlay={() => {
+              lanHook.leaveLanRoom();
+              setLanModalOpen(false);
+              setActiveTab('local');
+              setSearchParams({ mode: 'local', tc: timeControlId }, { replace: true });
+              startFreshGame(timeControlId, 'local', customClock);
+            }}
             onLeave={lanHook.leaveLanRoom}
           />
         )}
@@ -2903,6 +2910,13 @@ export const PlayPage: React.FC = () => {
         onStartBluetoothHost={(p) => void lanHook.startBluetoothHost(p)}
         onScanBluetooth={() => void lanHook.scanBluetoothDevices()}
         onConnectBluetooth={(addr, name) => void lanHook.connectBluetoothDevice(addr, name)}
+        onSwitchToLocalPassAndPlay={() => {
+          lanHook.leaveLanRoom();
+          setLanModalOpen(false);
+          setActiveTab('local');
+          setSearchParams({ mode: 'local', tc: timeControlId }, { replace: true });
+          startFreshGame(timeControlId, 'local', customClock);
+        }}
         onLeave={lanHook.leaveLanRoom}
       />
 
