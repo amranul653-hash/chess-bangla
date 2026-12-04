@@ -1,11 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildPublicApkReleaseInfo,
   compareSemver,
   dismissUpdateVersion,
   evaluateUpdateRelease,
   extractReleaseNotes,
   fetchLatestAppUpdate,
+  fetchLatestPublicApkRelease,
+  getDirectLatestApkUrl,
+  getReleasesPageUrl,
   isUpdateDismissed,
   parseReleaseMetadata,
   selectApkAsset,
@@ -145,4 +149,99 @@ test('fetchLatestAppUpdate handles unconfigured repo, 404, and valid update resp
   });
   assert.equal(available.status, 'update_available');
   assert.equal(available.update?.versionCode, 108);
+});
+
+test('public APK URL helpers validate repo and asset filename', () => {
+  assert.equal(
+    getDirectLatestApkUrl('amranul653-hash/chess-bangla'),
+    'https://github.com/amranul653-hash/chess-bangla/releases/latest/download/ChessBangla-release.apk'
+  );
+  assert.equal(
+    getReleasesPageUrl('amranul653-hash/chess-bangla'),
+    'https://github.com/amranul653-hash/chess-bangla/releases/latest'
+  );
+  assert.equal(getDirectLatestApkUrl('bad repo/name!'), null);
+  assert.equal(getDirectLatestApkUrl('amranul653-hash/chess-bangla', '../evil.exe'), null);
+});
+
+test('buildPublicApkReleaseInfo and fetchLatestPublicApkRelease return release metadata, cache hits, and direct fallback', async () => {
+  const releaseInfo = buildPublicApkReleaseInfo(
+    {
+      tag_name: 'v1.0.3',
+      html_url: 'https://github.com/amranul653-hash/chess-bangla/releases/tag/v1.0.3',
+      body: 'bKash ও Nagad যোগ\n<!-- chessbangla-meta: {"versionCode": 103, "versionName": "1.0.3"} -->',
+      assets: [
+        {
+          name: 'ChessBangla-release.apk',
+          browser_download_url:
+            'https://github.com/amranul653-hash/chess-bangla/releases/download/v1.0.3/ChessBangla-release.apk',
+          size: 14_680_064,
+        },
+      ],
+    },
+    'amranul653-hash/chess-bangla'
+  );
+  assert.ok(releaseInfo);
+  assert.equal(releaseInfo.versionName, '1.0.3');
+  assert.equal(releaseInfo.assetSizeBytes, 14_680_064);
+
+  const mem = new Map<string, string>();
+  const mockStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      mem.set(k, v);
+    },
+  };
+  let fetchCount = 0;
+
+  const first = await fetchLatestPublicApkRelease({
+    repo: 'amranul653-hash/chess-bangla',
+    storage: mockStorage,
+    nowMs: 1_000_000,
+    fetchImpl: async () => {
+      fetchCount += 1;
+      return new Response(
+        JSON.stringify({
+          tag_name: 'v1.0.4',
+          assets: [
+            {
+              name: 'ChessBangla-release.apk',
+              browser_download_url:
+                'https://github.com/amranul653-hash/chess-bangla/releases/download/v1.0.4/ChessBangla-release.apk',
+              size: 15_000_000,
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    },
+  });
+  assert.equal(first.source, 'api');
+  assert.equal(first.release?.versionName, '1.0.4');
+  assert.equal(fetchCount, 1);
+
+  const cached = await fetchLatestPublicApkRelease({
+    repo: 'amranul653-hash/chess-bangla',
+    storage: mockStorage,
+    nowMs: 1_005_000,
+    fetchImpl: async () => {
+      fetchCount += 1;
+      return new Response(null, { status: 500 });
+    },
+  });
+  assert.equal(cached.source, 'cache');
+  assert.equal(cached.release?.versionName, '1.0.4');
+  assert.equal(fetchCount, 1);
+
+  const fallback = await fetchLatestPublicApkRelease({
+    repo: 'amranul653-hash/chess-bangla',
+    storage: null,
+    fetchImpl: async () => new Response(null, { status: 403 }),
+  });
+  assert.equal(fallback.source, 'fallback');
+  assert.equal(fallback.release, null);
+  assert.equal(
+    fallback.fallbackDownloadUrl,
+    'https://github.com/amranul653-hash/chess-bangla/releases/latest/download/ChessBangla-release.apk'
+  );
 });

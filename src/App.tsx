@@ -12,6 +12,7 @@ import { ProgressPage } from './pages/ProgressPage';
 import { PremiumPage } from './pages/PremiumPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AboutPage } from './pages/AboutPage';
+import { DownloadApkPage } from './pages/DownloadApkPage';
 import {
   AccountPage,
   ForgotPasswordPage,
@@ -88,6 +89,7 @@ function AppContent() {
           <Route path="/premium" element={<PremiumPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/about" element={<AboutPage />} />
+          <Route path="/download" element={<DownloadApkPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/signup" element={<SignupPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />

@@ -33,11 +33,15 @@ export interface AppVersionSnapshot {
   githubRepo: string;
 }
 
+export const DEFAULT_GITHUB_REPO = 'amranul653-hash/chess-bangla';
+
 const META_REGEX = /<!--\s*chessbangla-meta:\s*(\{[\s\S]*?\})\s*-->/i;
 const GITHUB_REPO_REGEX = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const DISMISSED_KEY = 'cb_dismissed_update_v1';
 const LAST_CHECK_KEY = 'cb_last_update_check_v1';
+const PUBLIC_RELEASE_CACHE_KEY = 'cb_public_apk_release_v1';
 export const AUTO_CHECK_COOLDOWN_MS = 30 * 60 * 1000;
+export const PUBLIC_RELEASE_CACHE_TTL_MS = 10 * 60 * 1000;
 
 function readViteEnv(): Record<string, string | undefined> {
   try {
@@ -53,16 +57,34 @@ export function getAppVersionSnapshot(): AppVersionSnapshot {
   const rawName = (env.VITE_APP_VERSION ?? '').trim();
   const rawCode = Number.parseInt((env.VITE_APP_VERSION_CODE ?? '').trim(), 10);
   const rawRepo = (env.VITE_GITHUB_REPO ?? '').trim();
+  const resolvedRepo = isValidGithubRepo(rawRepo) ? rawRepo : DEFAULT_GITHUB_REPO;
 
   return {
     versionName: rawName || '1.0.0',
     versionCode: Number.isFinite(rawCode) && rawCode > 0 ? rawCode : 1,
-    githubRepo: isValidGithubRepo(rawRepo) ? rawRepo : '',
+    githubRepo: resolvedRepo,
   };
 }
 
 export function isValidGithubRepo(repo: string): boolean {
   return GITHUB_REPO_REGEX.test(repo.trim());
+}
+
+export function getDirectLatestApkUrl(
+  repo: string = getAppVersionSnapshot().githubRepo,
+  assetFileName: string = 'ChessBangla-release.apk'
+): string | null {
+  const cleanRepo = repo.trim();
+  if (!isValidGithubRepo(cleanRepo)) return null;
+  const cleanAsset = assetFileName.trim();
+  if (!cleanAsset || !/^[A-Za-z0-9_.-]+\.apk$/i.test(cleanAsset)) return null;
+  return sanitizeHttpsUrl(`https://github.com/${cleanRepo}/releases/latest/download/${cleanAsset}`);
+}
+
+export function getReleasesPageUrl(repo: string = getAppVersionSnapshot().githubRepo): string | null {
+  const cleanRepo = repo.trim();
+  if (!isValidGithubRepo(cleanRepo)) return null;
+  return sanitizeHttpsUrl(`https://github.com/${cleanRepo}/releases/latest`);
 }
 
 export function normalizeVersionParts(version: string): number[] {
@@ -326,6 +348,149 @@ export async function fetchLatestAppUpdate(options?: {
       status: 'error',
       update: null,
       error: err instanceof Error ? err.message : 'Network error',
+    };
+  }
+}
+
+export function buildPublicApkReleaseInfo(
+  release: GitHubReleasePayload | null | undefined,
+  repo: string = getAppVersionSnapshot().githubRepo
+): AppUpdateInfo | null {
+  if (!release || release.draft || release.prerelease) return null;
+
+  const asset = selectApkAsset(release.assets);
+  const downloadUrl =
+    (asset ? sanitizeHttpsUrl(asset.browser_download_url) : null) ?? getDirectLatestApkUrl(repo);
+  if (!downloadUrl) return null;
+
+  const meta = parseReleaseMetadata(release.body, release.tag_name);
+  const versionName =
+    meta.versionName || (release.tag_name ?? '').trim().replace(/^v/i, '') || '1.0.0';
+  const releaseUrl = sanitizeHttpsUrl(release.html_url) ?? getReleasesPageUrl(repo) ?? downloadUrl;
+
+  return {
+    versionName,
+    versionCode: meta.versionCode,
+    downloadUrl,
+    releaseUrl,
+    assetName: asset?.name || 'ChessBangla-release.apk',
+    assetSizeBytes:
+      asset && typeof asset.size === 'number' && asset.size > 0 ? asset.size : null,
+    notes: extractReleaseNotes(release.body),
+    publishedAt: typeof release.published_at === 'string' ? release.published_at : null,
+  };
+}
+
+export interface PublicApkReleaseResult {
+  release: AppUpdateInfo | null;
+  fallbackDownloadUrl: string | null;
+  releasesPageUrl: string | null;
+  source: 'api' | 'cache' | 'fallback';
+}
+
+export async function fetchLatestPublicApkRelease(options?: {
+  repo?: string;
+  fetchImpl?: typeof fetch;
+  storage?: Pick<Storage, 'getItem' | 'setItem'> | null;
+  nowMs?: number;
+}): Promise<PublicApkReleaseResult> {
+  const snap = getAppVersionSnapshot();
+  const repo = (options?.repo ?? snap.githubRepo).trim();
+  const fallbackDownloadUrl = getDirectLatestApkUrl(repo);
+  const releasesPageUrl = getReleasesPageUrl(repo);
+
+  if (!isValidGithubRepo(repo)) {
+    return {
+      release: null,
+      fallbackDownloadUrl: null,
+      releasesPageUrl: null,
+      source: 'fallback',
+    };
+  }
+
+  const storage =
+    options?.storage !== undefined
+      ? options.storage
+      : typeof window !== 'undefined'
+      ? window.sessionStorage
+      : null;
+  const nowMs = options?.nowMs ?? Date.now();
+  const cacheKey = `${PUBLIC_RELEASE_CACHE_KEY}:${repo}`;
+
+  if (storage) {
+    try {
+      const cachedRaw = storage.getItem(cacheKey);
+      if (cachedRaw) {
+        const cached = JSON.parse(cachedRaw) as {
+          fetchedAt?: number;
+          release?: AppUpdateInfo | null;
+        };
+        if (
+          cached &&
+          typeof cached.fetchedAt === 'number' &&
+          nowMs - cached.fetchedAt < PUBLIC_RELEASE_CACHE_TTL_MS &&
+          cached.release &&
+          sanitizeHttpsUrl(cached.release.downloadUrl)
+        ) {
+          return {
+            release: cached.release,
+            fallbackDownloadUrl,
+            releasesPageUrl,
+            source: 'cache',
+          };
+        }
+      }
+    } catch {
+      // ignore corrupted cache
+    }
+  }
+
+  const fetchFn = options?.fetchImpl ?? (typeof fetch !== 'undefined' ? fetch : null);
+  if (!fetchFn) {
+    return {
+      release: null,
+      fallbackDownloadUrl,
+      releasesPageUrl,
+      source: 'fallback',
+    };
+  }
+
+  const apiUrl = `https://api.github.com/repos/${repo}/releases/latest`;
+  try {
+    const res = await fetchFn(apiUrl, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+      },
+    });
+    if (!res.ok) {
+      return {
+        release: null,
+        fallbackDownloadUrl,
+        releasesPageUrl,
+        source: 'fallback',
+      };
+    }
+    const payload = (await res.json()) as GitHubReleasePayload;
+    const release = buildPublicApkReleaseInfo(payload, repo);
+    if (release && storage) {
+      try {
+        storage.setItem(cacheKey, JSON.stringify({ fetchedAt: nowMs, release }));
+      } catch {
+        // ignore storage quota failure
+      }
+    }
+    return {
+      release,
+      fallbackDownloadUrl,
+      releasesPageUrl,
+      source: release ? 'api' : 'fallback',
+    };
+  } catch {
+    return {
+      release: null,
+      fallbackDownloadUrl,
+      releasesPageUrl,
+      source: 'fallback',
     };
   }
 }

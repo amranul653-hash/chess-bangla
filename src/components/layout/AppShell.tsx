@@ -17,6 +17,7 @@ import {
   Puzzle,
   Settings,
   ShieldCheck,
+  Smartphone,
   Sun,
   X,
 } from 'lucide-react';
@@ -80,6 +81,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
     if (p.startsWith('/premium')) return t.nav.premium;
     if (p.startsWith('/settings')) return t.nav.settings;
     if (p.startsWith('/about')) return t.nav.about;
+    if (p.startsWith('/download')) return t.nav.downloadApk;
     if (p.startsWith('/account')) return t.nav.account;
     if (p.startsWith('/admin')) return t.nav.admin;
     if (p.startsWith('/login')) return language === 'bn' ? 'লগইন' : 'Login';
@@ -132,6 +134,20 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           })}
 
           <div className="pt-3 mt-3 border-t border-slate-200 dark:border-slate-800/80 space-y-1">
+            <NavLink
+              to="/download"
+              data-testid="sidebar-download-apk-link"
+              className={({ isActive }) =>
+                `flex items-center gap-3 px-3.5 py-2 rounded-xl text-sm font-medium transition-colors ${
+                  isActive
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800/60'
+                }`
+              }
+            >
+              <Smartphone className="w-4 h-4 shrink-0" />
+              <span>{t.nav.downloadApk}</span>
+            </NavLink>
             <NavLink
               to="/about"
               className={({ isActive }) =>
@@ -405,6 +421,13 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           <div className="max-w-[1280px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="font-medium">{t.footerCredit}</div>
             <div className="flex flex-wrap items-center gap-4">
+              <Link
+                to="/download"
+                data-testid="footer-download-apk-link"
+                className="font-semibold text-emerald-600 dark:text-emerald-400 hover:underline transition-colors"
+              >
+                {t.nav.downloadApk}
+              </Link>
               <Link to="/about" className="hover:text-emerald-500 transition-colors">
                 {t.nav.about}
               </Link>
@@ -499,6 +522,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                 ...navItems,
                 { to: '/learn?tab=endgames', label: language === 'bn' ? 'এন্ডগেমস' : 'Endgames', icon: Crown },
                 { to: '/play?mode=saved', label: language === 'bn' ? 'সংরক্ষিত খেলা' : 'Saved Games', icon: Gamepad2 },
+                { to: '/download', label: t.nav.downloadApk, icon: Smartphone },
                 { to: '/about', label: t.nav.about, icon: Info },
                 ...(user.role === 'admin' ? [{ to: '/admin', label: t.nav.admin, icon: ShieldCheck }] : []),
               ].map((item) => {

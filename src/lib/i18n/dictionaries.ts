@@ -19,6 +19,7 @@ export interface TranslationDictionary {
     about: string;
     account: string;
     admin: string;
+    downloadApk: string;
   };
   splash: {
     startBtn: string;
@@ -198,6 +199,7 @@ export const DICTIONARIES: Record<Language, TranslationDictionary> = {
       about: 'সম্পর্কে',
       account: 'অ্যাকাউন্ট',
       admin: 'অ্যাডমিন',
+      downloadApk: 'Android অ্যাপ',
     },
     splash: {
       startBtn: 'শুরু করুন',
@@ -385,6 +387,7 @@ export const DICTIONARIES: Record<Language, TranslationDictionary> = {
       about: 'About',
       account: 'Account',
       admin: 'Admin',
+      downloadApk: 'Android App',
     },
     splash: {
       startBtn: 'Enter Arena',

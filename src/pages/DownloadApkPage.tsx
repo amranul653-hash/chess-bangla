@@ -1,0 +1,333 @@
+import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
+import {
+  Bluetooth,
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  MessageSquare,
+  RefreshCw,
+  ShieldCheck,
+  Smartphone,
+  WifiOff,
+} from 'lucide-react';
+import { useApp } from '../lib/i18n/useTranslation';
+import { usePublicApkRelease } from '../hooks/usePublicApkRelease';
+import { BrandMark } from '../components/ui/BrandMark';
+
+export const DownloadApkPage: React.FC = () => {
+  const { language, t } = useApp();
+  const apk = usePublicApkRelease();
+  const [copiedLink, setCopiedLink] = useState(false);
+
+  const shareUrl =
+    typeof window !== 'undefined' ? `${window.location.origin}/download` : '/download';
+
+  const handleCopyShareLink = async () => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+      }
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2500);
+    } catch {
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 2500);
+    }
+  };
+
+  const installSteps =
+    language === 'bn'
+      ? [
+          {
+            num: '01.',
+            title: 'APK ফাইলটি ডাউনলোড করুন',
+            body: 'উপরের "Android APK ডাউনলোড করুন" বাটনে ট্যাপ করলে সরাসরি আপনার ফোনে অফিসিয়াল রিলিজ APK সেভ হবে।',
+          },
+          {
+            num: '02.',
+            title: 'ইনস্টলেশন অনুমতি দিন',
+            body: 'ফাইলে ট্যাপ করার পর ব্রাউজার অনুমতি চাইলে Settings → Allow from this source (অজানা উৎস থেকে ইনস্টল) চালু করুন।',
+          },
+          {
+            num: '03.',
+            title: 'ইনস্টল করে খেলতে থাকুন',
+            body: 'Install চাপুন এবং অ্যাপ খুলে আপনার Google অ্যাকাউন্টে সাইন ইন করলে ওয়েব ও মোবাইল উভয় জায়গায় একই প্রোগ্রেস পাবেন।',
+          },
+        ]
+      : [
+          {
+            num: '01.',
+            title: 'Download the APK file',
+            body: 'Tap "Download Android APK" above to save the signed release package directly to your Android device.',
+          },
+          {
+            num: '02.',
+            title: 'Allow browser installation',
+            body: 'When prompted after opening the APK file, enable "Allow from this source" in Android Settings.',
+          },
+          {
+            num: '03.',
+            title: 'Install and sign in',
+            body: 'Tap Install, open Chess বাংলা, and sign in with Google so your rating, lessons, and Premium status stay synced.',
+          },
+        ];
+
+  const highlights =
+    language === 'bn'
+      ? [
+          {
+            icon: WifiOff,
+            title: 'ইন্টারনেট ছাড়াই খেলা',
+            desc: 'AI কম্পিউটার, সব বেসিক পাঠ ও লোকাল ১ বনাম ১ অফলাইনে চলে।',
+          },
+          {
+            icon: Bluetooth,
+            title: 'ব্লুটুথ ১ বনাম ১',
+            desc: 'দুই ফোনে কাছাকাছি বসে ইন্টারনেট ছাড়াই সরাসরি Bluetooth ম্যাচ খেলুন।',
+          },
+          {
+            icon: MessageSquare,
+            title: 'বাংলা দাবার কোচ',
+            desc: 'খেলা অবস্থাতেই চাল বিশ্লেষণ ও কৌশলগত পরামর্শ পান বাংলায়।',
+          },
+          {
+            icon: RefreshCw,
+            title: 'ইন-অ্যাপ আপডেট',
+            desc: 'নতুন সংস্করণ এলে অ্যাপের ভেতর থেকেই এক ট্যাপে আপডেট নোটিশ পাবেন।',
+          },
+        ]
+      : [
+          {
+            icon: WifiOff,
+            title: 'Play Offline Anytime',
+            desc: 'Run AI matches, local 1v1, and core chess lessons without mobile data.',
+          },
+          {
+            icon: Bluetooth,
+            title: 'Bluetooth 1v1 Matches',
+            desc: 'Pair two nearby Android phones to play over-the-board without Wi-Fi.',
+          },
+          {
+            icon: MessageSquare,
+            title: 'Bilingual Chess Coach',
+            desc: 'Review moves and tactics in Bengali or English directly inside the app.',
+          },
+          {
+            icon: RefreshCw,
+            title: 'Built-In App Updates',
+            desc: 'Receive automatic release alerts in-app whenever a newer APK ships.',
+          },
+        ];
+
+  return (
+    <div className="max-w-5xl space-y-6">
+      {/* Primary Download Hero */}
+      <section
+        data-testid="download-apk-hero"
+        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-6 sm:p-8"
+      >
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+          <div className="space-y-3 max-w-2xl">
+            <div className="flex items-center gap-3">
+              <BrandMark size={44} />
+              <div className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                {t.brandName} · {language === 'bn' ? 'অফিসিয়াল অ্যান্ড্রয়েড অ্যাপ' : 'Official Android App'}
+              </div>
+            </div>
+
+            <h2
+              data-testid="download-apk-heading"
+              className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white text-balance"
+            >
+              {language === 'bn'
+                ? 'আপনার ফোনে ডাউনলোড করুন Chess বাংলা APK'
+                : 'Download Chess বাংলা for Android'}
+            </h2>
+
+            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
+              {language === 'bn'
+                ? 'ব্রাউজার ছাড়াও সরাসরি অ্যান্ড্রয়েড ফোনে ইনস্টল করে খেলুন—অফলাইন AI ম্যাচ, ব্লুটুথ ১ বনাম ১ এবং দ্রুত টাচ বোর্ড অভিজ্ঞতা পাবেন বিনামূল্যে।'
+                : 'Install directly on any Android phone for offline AI matches, nearby Bluetooth 1v1 games, and native touch board responsiveness.'}
+            </p>
+
+            {/* Unboxed Metadata Line (Zero-Pill Discipline) */}
+            <div
+              data-testid="download-apk-meta"
+              className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums pt-0.5"
+            >
+              <span>
+                {apk.loading
+                  ? language === 'bn'
+                    ? 'সর্বশেষ রিলিজ যাচাই হচ্ছে...'
+                    : 'Checking latest release...'
+                  : apk.versionLabel
+                  ? `${language === 'bn' ? 'সংস্করণ' : 'Version'} ${apk.versionLabel}`
+                  : language === 'bn'
+                  ? 'সর্বশেষ রিলিজ'
+                  : 'Latest Release'}
+              </span>
+              {apk.sizeLabel && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{apk.sizeLabel}</span>
+                </>
+              )}
+              <span aria-hidden="true">·</span>
+              <span>{apk.assetName}</span>
+              <span aria-hidden="true">·</span>
+              <span>Android 7.0+</span>
+            </div>
+
+            {apk.notes && (
+              <p className="text-xs text-slate-600 dark:text-slate-300 pt-1">
+                <span className="font-bold text-slate-800 dark:text-slate-200">
+                  {language === 'bn' ? 'সাম্প্রতিক পরিবর্তন: ' : "What's new: "}
+                </span>
+                {apk.notes}
+              </p>
+            )}
+
+            {apk.isNativeAndroid && (
+              <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 pt-1">
+                {language === 'bn'
+                  ? 'আপনি ইতিমধ্যেই Android অ্যাপ ব্যবহার করছেন। নিচের লিংক কপি করে বন্ধুদের শেয়ার করতে পারেন।'
+                  : 'You are currently running the Android app. Copy the link to share the APK with friends.'}
+              </p>
+            )}
+          </div>
+
+          {/* Primary Action Column */}
+          <div className="flex flex-col sm:flex-row lg:flex-col gap-3 shrink-0 lg:min-w-[260px]">
+            <a
+              href={apk.downloadUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              download={apk.assetName}
+              data-testid="download-apk-primary-btn"
+              className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 min-h-[48px] rounded-xl bg-[#81B64C] hover:bg-[#8EC457] active:translate-y-[1px] border-b-[4px] border-[#4E7827] text-white font-extrabold text-sm tracking-wide shadow-md transition-all whitespace-nowrap"
+            >
+              <Download className="w-4 h-4 shrink-0" />
+              <span>
+                {language === 'bn'
+                  ? apk.versionLabel
+                    ? `APK ডাউনলোড (${apk.versionLabel})`
+                    : 'Android APK ডাউনলোড করুন'
+                  : apk.versionLabel
+                  ? `Download APK (${apk.versionLabel})`
+                  : 'Download Android APK'}
+              </span>
+            </a>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void handleCopyShareLink()}
+                data-testid="download-apk-copy-link-btn"
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 hover:border-emerald-500/60 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                    <span className="text-emerald-600 dark:text-emerald-400">
+                      {language === 'bn' ? 'লিংক কপি হয়েছে' : 'Link Copied'}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                    <span>{language === 'bn' ? 'শেয়ার লিংক কপি' : 'Copy Share Link'}</span>
+                  </>
+                )}
+              </button>
+
+              <a
+                href={apk.releasesPageUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="download-apk-releases-link"
+                aria-label={language === 'bn' ? 'GitHub রিলিজ দেখুন' : 'View GitHub Releases'}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 hover:border-emerald-500/60 text-xs font-semibold text-slate-600 dark:text-slate-300 transition-colors whitespace-nowrap"
+              >
+                <span>{language === 'bn' ? 'সব রিলিজ' : 'Releases'}</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3-Step Installation Guide */}
+      <section
+        aria-label={language === 'bn' ? 'ইনস্টল করার নিয়ম' : 'Installation Steps'}
+        className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-6"
+      >
+        <div className="flex items-center justify-between gap-4 mb-5">
+          <h3 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+            <Smartphone className="w-4 h-4 text-emerald-500 shrink-0" />
+            <span>
+              {language === 'bn' ? 'ফোনে ইনস্টল করার সহজ ৩ ধাপ' : 'How to Install on Android'}
+            </span>
+          </h3>
+          <span className="text-xs font-medium text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+            <span>{language === 'bn' ? 'সাইনড রিলিজ APK' : 'Signed Release APK'}</span>
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          {installSteps.map((step) => (
+            <div
+              key={step.num}
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#0B1220] p-4 space-y-1.5"
+            >
+              <div className="text-xs font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                {step.num} {step.title}
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                {step.body}
+              </p>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      {/* Feature Highlights */}
+      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {highlights.map((item) => {
+          const Icon = item.icon;
+          return (
+            <div
+              key={item.title}
+              className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 space-y-2"
+            >
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+                <Icon className="w-4 h-4" />
+              </div>
+              <h4 className="text-sm font-bold text-slate-900 dark:text-white">{item.title}</h4>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                {item.desc}
+              </p>
+            </div>
+          );
+        })}
+      </section>
+
+      {/* Back to Web Play CTA */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-xs text-slate-500 dark:text-slate-400">
+        <span>
+          {language === 'bn'
+            ? 'ডাউনলোড না করেও ব্রাউজারেই সরাসরি দাবা খেলা ও শেখা চালিয়ে যেতে পারেন।'
+            : 'Prefer playing in the browser? All web modes remain available without installing.'}
+        </span>
+        <Link
+          to="/play"
+          className="font-bold text-emerald-600 dark:text-emerald-400 hover:underline whitespace-nowrap"
+        >
+          {language === 'bn' ? 'ব্রাউজারেই খেলুন →' : 'Play in Browser →'}
+        </Link>
+      </div>
+    </div>
+  );
+};
