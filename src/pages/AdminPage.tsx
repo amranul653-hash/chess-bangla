@@ -4,15 +4,25 @@ import {
   AlertTriangle,
   Award,
   BookOpen,
+  CheckCircle2,
   CreditCard,
   Gamepad2,
+  Loader2,
   Puzzle,
   ScrollText,
   ShieldCheck,
   Users,
+  XCircle,
 } from 'lucide-react';
 import { useApp } from '../lib/i18n/useTranslation';
 import type { AchievementRecord, LessonLevel, LessonRecord, PuzzleDifficulty, PuzzleRecord } from '../types/chess';
+import { auth } from '../lib/firebase/client';
+import { formatBdtDigits, type PaymentRequestDoc } from '../lib/billing/bdPaymentHelpers';
+import {
+  approveBdPaymentRequest,
+  rejectBdPaymentRequest,
+  subscribeAllPaymentRequestsForAdmin,
+} from '../lib/billing/bdPaymentFirestore';
 
 type AdminTab = 'overview' | 'lessons' | 'puzzles' | 'achievements' | 'users' | 'games' | 'billing' | 'audit';
 
@@ -88,6 +98,12 @@ export const AdminPage: React.FC = () => {
   const [lessonLevel, setLessonLevel] = useState<LessonLevel>('beginner');
   const [lessonMsg, setLessonMsg] = useState('');
 
+  // Bangladeshi bKash & Nagad payment approvals via Firestore (works on both Web & Android APK)
+  const [bdRequests, setBdRequests] = useState<PaymentRequestDoc[]>([]);
+  const [bdNotes, setBdNotes] = useState<Record<string, string>>({});
+  const [bdBusyId, setBdBusyId] = useState<string | null>(null);
+  const [bdActionError, setBdActionError] = useState('');
+
   const loadOverview = async () => {
     setLoading(true);
     setError('');
@@ -101,7 +117,7 @@ export const AdminPage: React.FC = () => {
         setData(json);
       }
     } catch {
-      setError('Failed to connect to admin endpoint');
+      setError('Server overview unavailable in offline/APK mode');
     } finally {
       setLoading(false);
     }
@@ -110,6 +126,55 @@ export const AdminPage: React.FC = () => {
   useEffect(() => {
     void loadOverview();
   }, [user.id, user.role]);
+
+  useEffect(() => {
+    const fbUser = auth.currentUser;
+    if (user.role !== 'admin' || !fbUser || !fbUser.emailVerified) {
+      setBdRequests([]);
+      return;
+    }
+    const unsub = subscribeAllPaymentRequestsForAdmin(
+      (items) => {
+        setBdRequests(items);
+      },
+      () => {
+        setBdActionError(
+          language === 'bn'
+            ? 'Firestore পেমেন্ট তালিকা পড়া যায়নি। অনুগ্রহ করে অ্যাডমিন Google অ্যাকাউন্ট দিয়ে সাইন ইন করুন।'
+            : 'Unable to read Firestore payment requests. Sign in with verified admin Google account.'
+        );
+      }
+    );
+    return () => unsub();
+  }, [user.role, user.id, language]);
+
+  const isAdminSession = user.role === 'admin' || Boolean(data);
+  const effectiveTab: AdminTab = !data && isAdminSession ? 'billing' : tab;
+  const pendingBdCount = bdRequests.filter((r) => r.status === 'pending').length;
+
+  const handleApproveBd = async (req: PaymentRequestDoc) => {
+    setBdActionError('');
+    setBdBusyId(req.id);
+    try {
+      await approveBdPaymentRequest(req, bdNotes[req.id] || '');
+    } catch (err) {
+      setBdActionError(err instanceof Error ? err.message : 'Approval failed');
+    } finally {
+      setBdBusyId(null);
+    }
+  };
+
+  const handleRejectBd = async (req: PaymentRequestDoc) => {
+    setBdActionError('');
+    setBdBusyId(req.id);
+    try {
+      await rejectBdPaymentRequest(req.id, bdNotes[req.id] || '');
+    } catch (err) {
+      setBdActionError(err instanceof Error ? err.message : 'Rejection failed');
+    } finally {
+      setBdBusyId(null);
+    }
+  };
 
   if (user.role !== 'admin' && !loading && !data) {
     return (
@@ -219,23 +284,149 @@ export const AdminPage: React.FC = () => {
     { id: 'achievements', label: language === 'bn' ? 'অর্জন' : 'Achievements', icon: Award },
     { id: 'users', label: language === 'bn' ? 'ব্যবহারকারী' : 'Users', icon: Users },
     { id: 'games', label: language === 'bn' ? 'খেলা' : 'Games', icon: Gamepad2 },
-    { id: 'billing', label: language === 'bn' ? 'বিলিং' : 'Billing', icon: CreditCard },
+    {
+      id: 'billing',
+      label:
+        (language === 'bn' ? 'বিলিং ও বিকাশ/নগদ' : 'Billing & bKash/Nagad') +
+        (pendingBdCount > 0 ? ` (${pendingBdCount})` : ''),
+      icon: CreditCard,
+    },
     { id: 'audit', label: language === 'bn' ? 'অডিট ও রিপোর্ট' : 'Audit & Reports', icon: ScrollText },
   ];
+
+  const renderBdBillingPanel = () => (
+    <div className="space-y-5">
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-6 space-y-2">
+        <h3 className="text-base font-bold">
+          {language === 'bn'
+            ? 'বিকাশ ও নগদ পেমেন্ট যাচাই (01880951223)'
+            : 'bKash & Nagad Payment Verification (01880951223)'}
+        </h3>
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          {language === 'bn'
+            ? 'বিকাশ বা নগদ অ্যাপে টাকা রিসিভ নিশ্চিত হয়ে TrxID মিলিয়ে "অনুমোদন দিন" চাপলে ব্যবহারকারীর প্রিমিয়াম সাথে সাথে চালু হবে।'
+            : 'Verify the received bKash or Nagad TrxID and tap Approve to activate the user subscription across Web and Android APK.'}
+        </p>
+        {data && (
+          <p className="text-xs text-slate-500 dark:text-slate-400 pt-1">
+            Server Active Paid Plans: <strong className="text-slate-900 dark:text-white">{data.stats.activeSubscriptions}</strong> · Pending BD Requests:{' '}
+            <strong className="text-amber-500 tabular-nums">{pendingBdCount}</strong>
+          </p>
+        )}
+        {bdActionError && (
+          <div className="mt-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-500">
+            {bdActionError}
+          </div>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] divide-y divide-slate-200 dark:divide-slate-800">
+        {bdRequests.length === 0 ? (
+          <div className="p-6 text-sm text-slate-500">
+            {language === 'bn'
+              ? 'এখনো কোনো বিকাশ বা নগদ পেমেন্ট অনুরোধ আসেনি।'
+              : 'No bKash or Nagad payment requests submitted yet.'}
+          </div>
+        ) : (
+          bdRequests.map((req) => {
+            const isPending = req.status === 'pending';
+            const isApproved = req.status === 'approved';
+            const busy = bdBusyId === req.id;
+            return (
+              <div key={req.id} className="p-5 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                      {req.userName} · {req.planTier.toUpperCase()} ({req.interval}) ·{' '}
+                      <span className="tabular-nums text-emerald-500">
+                        {formatBdtDigits(req.amountBdt, language)}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
+                      {req.method === 'bkash' ? 'bKash' : 'Nagad'} · Sender: {req.senderNumber} · TrxID: {req.trxId}
+                      {req.userEmail ? ` · ${req.userEmail}` : ''}
+                    </div>
+                  </div>
+                  <div
+                    className={`inline-flex items-center gap-1.5 text-xs font-extrabold ${
+                      isPending
+                        ? 'text-amber-500'
+                        : isApproved
+                        ? 'text-emerald-500'
+                        : 'text-rose-500'
+                    }`}
+                  >
+                    {isApproved ? (
+                      <CheckCircle2 className="w-4 h-4" />
+                    ) : !isPending ? (
+                      <XCircle className="w-4 h-4" />
+                    ) : null}
+                    <span>{req.status.toUpperCase()}</span>
+                  </div>
+                </div>
+
+                {isPending ? (
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <input
+                      type="text"
+                      placeholder={language === 'bn' ? 'অ্যাডমিন নোট (ঐচ্ছিক)' : 'Optional admin note'}
+                      value={bdNotes[req.id] || ''}
+                      onChange={(e) =>
+                        setBdNotes((prev) => ({ ...prev, [req.id]: e.target.value }))
+                      }
+                      className="flex-1 px-3 py-2 min-h-[40px] rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-xs"
+                    />
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleApproveBd(req)}
+                        className="px-4 py-2 min-h-[40px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs inline-flex items-center gap-1.5 disabled:opacity-60"
+                      >
+                        {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                        <span>{language === 'bn' ? 'অনুমোদন দিন' : 'Approve & Activate'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleRejectBd(req)}
+                        className="px-3.5 py-2 min-h-[40px] rounded-xl border border-rose-500/40 text-rose-500 font-bold text-xs hover:bg-rose-500/10 disabled:opacity-60"
+                      >
+                        {language === 'bn' ? 'বাতিল' : 'Reject'}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  req.adminNote && (
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      Note: {req.adminNote}
+                    </div>
+                  )
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+
+  const visibleTabs = data ? tabs : tabs.filter((item) => item.id === 'billing');
 
   return (
     <div className="space-y-6">
       {/* Sub-navigation */}
       <div className="flex flex-wrap gap-2">
-        {tabs.map((item) => {
+        {visibleTabs.map((item) => {
           const Icon = item.icon;
+          const active = effectiveTab === item.id;
           return (
             <button
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
               className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors ${
-                tab === item.id
+                active
                   ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
                   : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] text-slate-600 dark:text-slate-300'
               }`}
@@ -247,13 +438,17 @@ export const AdminPage: React.FC = () => {
         })}
       </div>
 
-      {loading || !data ? (
+      {loading ? (
         <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-6 text-sm text-slate-500">
           {language === 'bn' ? 'অ্যাডমিন তথ্য লোড হচ্ছে...' : 'Loading admin dashboard...'}
         </div>
+      ) : !data ? (
+        isAdminSession ? (
+          renderBdBillingPanel()
+        ) : null
       ) : (
         <>
-          {tab === 'overview' && (
+          {effectiveTab === 'overview' && (
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
               {[
                 { label: 'Registered Users', val: data.stats.registeredUsers },
@@ -273,7 +468,7 @@ export const AdminPage: React.FC = () => {
             </div>
           )}
 
-          {tab === 'lessons' && (
+          {effectiveTab === 'lessons' && (
             <div className="space-y-5">
               <form
                 onSubmit={handleCreateLesson}
@@ -351,7 +546,7 @@ export const AdminPage: React.FC = () => {
             </div>
           )}
 
-          {tab === 'puzzles' && (
+          {effectiveTab === 'puzzles' && (
             <div className="space-y-5">
               <form
                 onSubmit={handleCreatePuzzle}
@@ -424,7 +619,7 @@ export const AdminPage: React.FC = () => {
             </div>
           )}
 
-          {tab === 'achievements' && (
+          {effectiveTab === 'achievements' && (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] divide-y divide-slate-200 dark:divide-slate-800">
               {data.achievements.map((a) => (
                 <div key={a.code} className="p-4 flex items-center justify-between gap-4">
@@ -438,7 +633,7 @@ export const AdminPage: React.FC = () => {
             </div>
           )}
 
-          {tab === 'users' && (
+          {effectiveTab === 'users' && (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] divide-y divide-slate-200 dark:divide-slate-800">
               {data.users.map((u) => (
                 <div key={u.id} className="p-4 flex items-center justify-between gap-4">
@@ -468,7 +663,7 @@ export const AdminPage: React.FC = () => {
             </div>
           )}
 
-          {tab === 'games' && (
+          {effectiveTab === 'games' && (
             <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] divide-y divide-slate-200 dark:divide-slate-800">
               {data.games.length === 0 ? (
                 <div className="p-6 text-sm text-slate-500">No online games created in this session yet.</div>
@@ -489,19 +684,9 @@ export const AdminPage: React.FC = () => {
             </div>
           )}
 
-          {tab === 'billing' && (
-            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-6 space-y-2">
-              <h3 className="text-base font-bold">Billing Overview</h3>
-              <p className="text-sm text-slate-500 dark:text-slate-400">
-                Active Paid Plans: <strong className="text-slate-900 dark:text-white">{data.stats.activeSubscriptions}</strong>
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Subscription status changes are synchronized exclusively via verified Stripe webhooks (`/api/billing/webhook`).
-              </p>
-            </div>
-          )}
+          {effectiveTab === 'billing' && renderBdBillingPanel()}
 
-          {tab === 'audit' && (
+          {effectiveTab === 'audit' && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0E1729] p-5 space-y-3">
                 <h3 className="text-sm font-bold">User &amp; Game Reports</h3>

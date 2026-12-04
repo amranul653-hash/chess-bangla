@@ -58,7 +58,10 @@ export interface FirebaseUserLike {
   displayName?: string | null;
   email?: string | null;
   photoURL?: string | null;
+  emailVerified?: boolean;
 }
+
+const BOOTSTRAP_ADMIN_EMAIL = 'amranul653@gmail.com';
 
 /**
  * Builds an immediate client-side CurrentUser snapshot from a Firebase Auth user
@@ -69,6 +72,9 @@ export function buildOptimisticGoogleUser(fbUser: FirebaseUserLike): CurrentUser
     (fbUser.displayName ?? '').trim() ||
     (fbUser.email ? fbUser.email.split('@')[0] : '') ||
     'Chess Player';
+  const normalizedEmail = (fbUser.email ?? '').trim().toLowerCase();
+  const isAdmin =
+    normalizedEmail === BOOTSTRAP_ADMIN_EMAIL && fbUser.emailVerified !== false;
 
   return {
     id: fbUser.uid,
@@ -78,7 +84,7 @@ export function buildOptimisticGoogleUser(fbUser: FirebaseUserLike): CurrentUser
     email: fbUser.email ?? undefined,
     photoURL: sanitizeAvatarUrl(fbUser.photoURL),
     authProvider: 'google',
-    role: 'user',
+    role: isAdmin ? 'admin' : 'user',
     plan: 'free',
     subscriptionStatus: 'free',
     isPublic: true,

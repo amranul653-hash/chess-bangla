@@ -63,4 +63,13 @@ test('buildOptimisticGoogleUser sanitizes photoURL and keeps Google displayName'
     photoURL: 'javascript:alert(1)',
   });
   assert.equal(unsafePhotoUser.photoURL, undefined);
+  assert.equal(unsafePhotoUser.role, 'user');
+
+  const adminUser = buildOptimisticGoogleUser({
+    uid: 'adminUid123',
+    displayName: 'Amranul',
+    email: 'amranul653@gmail.com',
+    emailVerified: true,
+  });
+  assert.equal(adminUser.role, 'admin');
 });

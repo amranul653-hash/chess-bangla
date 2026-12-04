@@ -336,9 +336,9 @@ export const DICTIONARIES: Record<Language, TranslationDictionary> = {
         'সীমাহীন পাজল, সম্পূর্ণ পাঠ্যক্রম এবং বিশদ গেম পর্যালোচনার মাধ্যমে নিজের ভুলগুলো দ্রুত শনাক্ত ও সংশোধন করা সহজ হয়।',
       upgradeBtn: 'আপগ্রেড করুন',
       currentPlan: 'বর্তমান প্ল্যান',
-      futureNoticeTitle: 'পেমেন্ট তথ্য',
+      futureNoticeTitle: 'বিকাশ ও নগদ পেমেন্ট (বাংলাদেশ)',
       futureNoticeBody:
-        'Stripe টেস্ট/লাইভ পরিবেশ যুক্ত হলে এখান থেকে নিরাপদ Checkout চালু হবে। এই পরিবেশে এখনও কোনো প্রকৃত পেমেন্ট চার্জ করা হয় না।',
+        'বাংলাদেশি ব্যবহারকারীরা সরাসরি বিকাশ (bKash) বা নগদ (Nagad) থেকে 01880951223 নম্বরে Send Money করে Transaction ID জমা দিলে যাচাই শেষে প্রিমিয়াম প্ল্যান চালু হবে।',
     },
     settings: {
       title: 'সেটিংস ও পছন্দসমূহ',
@@ -523,9 +523,9 @@ export const DICTIONARIES: Record<Language, TranslationDictionary> = {
         'Unlimited puzzles, full tactical lessons, and detailed post-game reviews help you spot recurring mistakes faster.',
       upgradeBtn: 'Upgrade',
       currentPlan: 'Current Plan',
-      futureNoticeTitle: 'Billing Status',
+      futureNoticeTitle: 'bKash & Nagad Payment (Bangladesh)',
       futureNoticeBody:
-        'Hosted Stripe Checkout activates once Stripe environment keys are configured. No real payment is processed in preview mode.',
+        'Users in Bangladesh can upgrade anytime by sending payment via bKash or Nagad to 01880951223 and submitting their Transaction ID for verification.',
     },
     settings: {
       title: 'Settings & Preferences',

@@ -19,6 +19,8 @@ import {
   buildOptimisticGoogleUser,
   classifyGoogleSignInError,
 } from '../auth/userProfileHelpers';
+import { isSubscriptionCurrentlyActive, type UserSubscriptionDoc } from '../billing/bdPaymentHelpers';
+import { subscribeUserSubscription } from '../billing/bdPaymentFirestore';
 
 export interface LiveBoardCoachContext {
   fen: string;
@@ -72,6 +74,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localProgressRepository.getProgress()
   );
   const [user, setUser] = useState<CurrentUser>(GUEST_USER);
+  const [verifiedFirebaseUid, setVerifiedFirebaseUid] = useState<string | null>(null);
+  const [cloudSubscription, setCloudSubscription] = useState<UserSubscriptionDoc | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [immersivePlayActive, setImmersivePlayActive] = useState(false);
@@ -140,13 +144,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
       if (fbUser) {
+        setVerifiedFirebaseUid(fbUser.emailVerified ? fbUser.uid : null);
         void exchangeFirebaseTokenWithServer(fbUser);
       } else {
+        setVerifiedFirebaseUid(null);
+        setCloudSubscription(null);
         void refreshSessionUser();
       }
     });
     return () => unsubscribe();
   }, [exchangeFirebaseTokenWithServer, refreshSessionUser]);
+
+  useEffect(() => {
+    if (!verifiedFirebaseUid) {
+      setCloudSubscription(null);
+      return;
+    }
+    const unsub = subscribeUserSubscription(verifiedFirebaseUid, (sub) => {
+      setCloudSubscription(sub);
+    });
+    return () => unsub();
+  }, [verifiedFirebaseUid]);
 
   const signInWithGoogle = async (): Promise<boolean> => {
     setAuthError(null);
@@ -210,10 +228,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setProgress(fresh);
   };
 
-  const effectivePlan: PlanTier =
-    user.isGuest && settings.devPreviewPlan
-      ? settings.devPreviewPlan
+  const cloudActive = isSubscriptionCurrentlyActive(cloudSubscription);
+  const effectiveUserPlan: PlanTier =
+    cloudActive && cloudSubscription && (cloudSubscription.plan === 'pro' || cloudSubscription.plan === 'master')
+      ? cloudSubscription.plan
       : user.plan;
+  const resolvedUser: CurrentUser =
+    !user.isGuest && effectiveUserPlan !== user.plan
+      ? {
+          ...user,
+          plan: effectiveUserPlan,
+          subscriptionStatus: 'active',
+        }
+      : user;
+
+  const effectivePlan: PlanTier =
+    resolvedUser.isGuest && settings.devPreviewPlan
+      ? settings.devPreviewPlan
+      : resolvedUser.plan;
 
   return (
     <AppContext.Provider
@@ -226,7 +258,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         progress,
         setProgress,
         resetLocalData,
-        user,
+        user: resolvedUser,
         refreshSessionUser,
         signInWithGoogle,
         signOutUser,

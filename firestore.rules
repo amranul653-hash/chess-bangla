@@ -312,6 +312,80 @@ service cloud.firestore {
         (request.auth.uid == gameData.whiteUserId || request.auth.uid == gameData.blackUserId);
     }
 
+    function isValidPaymentAmount(planTier, interval, amountBdt) {
+      return amountBdt is int && (
+        (planTier == 'pro' && interval == 'monthly' && amountBdt == 199) ||
+        (planTier == 'pro' && interval == 'yearly' && amountBdt == 1490) ||
+        (planTier == 'master' && interval == 'monthly' && amountBdt == 399) ||
+        (planTier == 'master' && interval == 'yearly' && amountBdt == 2990)
+      );
+    }
+
+    function isValidPaymentRequest(data, requestId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'userName', 'userEmail', 'planTier', 'interval',
+          'amountBdt', 'method', 'merchantNumber', 'senderNumber', 'trxId',
+          'status', 'adminNote', 'reviewedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'uid', 'userName', 'userEmail', 'planTier', 'interval',
+          'amountBdt', 'method', 'merchantNumber', 'senderNumber', 'trxId',
+          'status', 'adminNote', 'reviewedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.id.size() >= 8 &&
+        data.id == requestId &&
+        isValidId(data.uid) &&
+        data.userName is string &&
+        data.userName.size() >= 1 &&
+        data.userName.size() <= 80 &&
+        data.userEmail is string &&
+        data.userEmail.size() <= 160 &&
+        data.planTier in ['pro', 'master'] &&
+        data.interval in ['monthly', 'yearly'] &&
+        isValidPaymentAmount(data.planTier, data.interval, data.amountBdt) &&
+        data.method in ['bkash', 'nagad'] &&
+        data.merchantNumber is string &&
+        data.merchantNumber == '01880951223' &&
+        data.senderNumber is string &&
+        data.senderNumber.size() == 11 &&
+        data.senderNumber.matches('^01[3-9][0-9]{8}$') &&
+        data.trxId is string &&
+        data.trxId.size() >= 6 &&
+        data.trxId.size() <= 30 &&
+        data.trxId.matches('^[A-Z0-9]{6,30}$') &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.adminNote is string &&
+        data.adminNote.size() <= 240 &&
+        isValidOptionalId(data.reviewedBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserSubscription(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'plan', 'interval', 'status', 'method',
+          'lastTrxId', 'activatedBy', 'expiresAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'plan', 'interval', 'status', 'method',
+          'lastTrxId', 'activatedBy', 'expiresAtMs', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.uid == userId &&
+        data.plan in ['free', 'pro', 'master'] &&
+        data.interval in ['monthly', 'yearly'] &&
+        data.status in ['active', 'canceled', 'expired'] &&
+        data.method in ['bkash', 'nagad', 'stripe', 'manual'] &&
+        data.lastTrxId is string &&
+        data.lastTrxId.size() <= 30 &&
+        isValidId(data.activatedBy) &&
+        data.expiresAtMs is int &&
+        data.expiresAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // Public player profile documents (no PII stored here)
     match /users/{userId} {
       allow get: if isVerifiedUser() &&
@@ -676,6 +750,79 @@ service cloud.firestore {
       allow delete: if isVerifiedUser() &&
         isValidLanRoomCode(roomCode) &&
         (request.auth.uid == existing().whiteUserId || isAdmin());
+    }
+
+    // Bangladeshi Mobile Banking (bKash & Nagad) Premium Payment Verification
+    match /payment_requests/{requestId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser() &&
+        (resource.data.uid == request.auth.uid || isAdmin());
+
+      allow create: if isVerifiedUser() &&
+        isValidId(requestId) &&
+        isValidPaymentRequest(incoming(), requestId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().adminNote == '' &&
+        incoming().reviewedBy == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(requestId) &&
+        isValidPaymentRequest(incoming(), requestId) &&
+        existing().status == 'pending' &&
+        incoming().status in ['approved', 'rejected'] &&
+        incoming().reviewedBy == request.auth.uid &&
+        incoming().id == existing().id &&
+        incoming().uid == existing().uid &&
+        incoming().userName == existing().userName &&
+        incoming().userEmail == existing().userEmail &&
+        incoming().planTier == existing().planTier &&
+        incoming().interval == existing().interval &&
+        incoming().amountBdt == existing().amountBdt &&
+        incoming().method == existing().method &&
+        incoming().merchantNumber == existing().merchantNumber &&
+        incoming().senderNumber == existing().senderNumber &&
+        incoming().trxId == existing().trxId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'adminNote', 'reviewedBy', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // Admin-Managed User Premium Entitlements
+    match /subscriptions/{userId} {
+      allow get: if isVerifiedUser() &&
+        isValidId(userId) &&
+        (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+        isValidId(userId) &&
+        isValidUserSubscription(incoming(), userId) &&
+        incoming().activatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isAdmin() &&
+        isValidId(userId) &&
+        isValidUserSubscription(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().activatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'plan', 'interval', 'status', 'method',
+          'lastTrxId', 'activatedBy', 'expiresAtMs', 'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(userId);
     }
   }
 }
