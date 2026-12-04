@@ -86,11 +86,11 @@ export const OfflineLanGameModal: React.FC<OfflineLanGameModalProps> = ({
             <span className="text-[11px] font-mono uppercase text-emerald-400">
               {lan.role === 'host'
                 ? language === 'bn'
-                  ? 'হোস্ট (সাদা)'
-                  : 'Host (White)'
+                  ? `হোস্ট (${lan.localColor === 'w' ? 'সাদা' : 'কালো'})`
+                  : `Host (${lan.localColor === 'w' ? 'White' : 'Black'})`
                 : language === 'bn'
-                ? 'অতিথি (কালো)'
-                : 'Joiner (Black)'}
+                ? `অতিথি (${lan.localColor === 'w' ? 'সাদা' : 'কালো'})`
+                : `Joiner (${lan.localColor === 'w' ? 'White' : 'Black'})`}
             </span>
           )}
         </div>

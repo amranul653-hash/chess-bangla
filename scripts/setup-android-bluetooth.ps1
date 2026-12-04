@@ -26,11 +26,17 @@ $mainContent = Get-Content -Path $mainActivity.FullName -Raw
 $pkgMatch = [regex]::Match($mainContent, 'package\s+([a-zA-Z0-9_.]+)\s*;')
 $packageName = if ($pkgMatch.Success) { $pkgMatch.Groups[1].Value } else { "com.chessbangla.app" }
 
-# 1. Copy BluetoothChessPlugin.java into MainActivity's package folder
+function Write-Utf8NoBom([string]$Path, [string]$Content) {
+  $clean = $Content.TrimStart([char]0xFEFF)
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  [System.IO.File]::WriteAllText($Path, $clean, $utf8NoBom)
+}
+
+# 1. Copy BluetoothChessPlugin.java into MainActivity's package folder (without UTF-8 BOM)
 $targetPluginPath = Join-Path $mainActivity.DirectoryName "BluetoothChessPlugin.java"
-$pluginContent = Get-Content -Path $pluginSource -Raw
+$pluginContent = (Get-Content -Path $pluginSource -Raw).TrimStart([char]0xFEFF)
 $pluginContent = $pluginContent -replace '^package\s+[a-zA-Z0-9_.]+\s*;', "package $packageName;"
-Set-Content -Path $targetPluginPath -Value $pluginContent -Encoding UTF8
+Write-Utf8NoBom -Path $targetPluginPath -Content $pluginContent
 Write-Host "Copied BluetoothChessPlugin.java to $targetPluginPath"
 
 # 2. Register BluetoothChessPlugin inside MainActivity.java if not already registered
@@ -44,7 +50,7 @@ if ($mainContent -notmatch 'BluetoothChessPlugin') {
     $onCreateBlock = "`r`n    @Override`r`n    public void onCreate(Bundle savedInstanceState) {`r`n        registerPlugin(BluetoothChessPlugin.class);`r`n        super.onCreate(savedInstanceState);`r`n    }`r`n"
     $mainContent = $mainContent -replace '(\}\s*)$', "$onCreateBlock`$1"
   }
-  Set-Content -Path $mainActivity.FullName -Value $mainContent -Encoding UTF8
+  Write-Utf8NoBom -Path $mainActivity.FullName -Content $mainContent
   Write-Host "Registered BluetoothChessPlugin in MainActivity.java"
 } else {
   Write-Host "MainActivity.java already registers BluetoothChessPlugin"
@@ -72,7 +78,7 @@ foreach ($perm in $permissionsToAdd) {
 if ($missingPerms.Count -gt 0) {
   $block = ($missingPerms -join "`r`n") + "`r`n"
   $manifestContent = $manifestContent -replace '(<application\b)', "$block`r`n`$1"
-  Set-Content -Path $manifestPath -Value $manifestContent -Encoding UTF8
+  Write-Utf8NoBom -Path $manifestPath -Content $manifestContent
   Write-Host "Added Bluetooth permissions to AndroidManifest.xml"
 } else {
   Write-Host "AndroidManifest.xml already contains Bluetooth permissions"

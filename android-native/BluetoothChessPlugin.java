@@ -490,6 +490,7 @@ public class BluetoothChessPlugin extends Plugin {
         private final BluetoothSocket socket;
         private final OutputStream outStream;
         private final BufferedReader reader;
+        private volatile boolean intentionallyClosed = false;
 
         ConnectedThread(BluetoothSocket socket) {
             this.socket = socket;
@@ -518,16 +519,26 @@ public class BluetoothChessPlugin extends Plugin {
                         notifyListeners("btMessage", payload);
                     }
                 }
+                if (!intentionallyClosed && connectedThread == this) {
+                    JSObject disc = new JSObject();
+                    disc.put("reason", "connection_closed");
+                    notifyListeners("btDisconnected", disc);
+                }
             } catch (IOException e) {
-                JSObject disc = new JSObject();
-                disc.put("reason", "connection_lost");
-                notifyListeners("btDisconnected", disc);
+                if (!intentionallyClosed && connectedThread == this) {
+                    JSObject disc = new JSObject();
+                    disc.put("reason", "connection_lost");
+                    notifyListeners("btDisconnected", disc);
+                }
             } finally {
+                if (connectedThread == this) {
+                    connectedThread = null;
+                }
                 cancel();
             }
         }
 
-        void writeLine(String data) throws IOException {
+        synchronized void writeLine(String data) throws IOException {
             if (outStream == null) throw new IOException("Stream closed");
             byte[] bytes = (data + "\n").getBytes(StandardCharsets.UTF_8);
             outStream.write(bytes);
@@ -535,6 +546,7 @@ public class BluetoothChessPlugin extends Plugin {
         }
 
         void cancel() {
+            intentionallyClosed = true;
             try {
                 socket.close();
             } catch (IOException ignored) {

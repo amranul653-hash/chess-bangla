@@ -143,6 +143,10 @@ export class BluetoothChessPeer {
       this.onError?.('MALFORMED_MESSAGE');
       return;
     }
+    if (!this.closed && !this.connected) {
+      this.connected = true;
+      this.onConnectionChange?.('connected');
+    }
     if (parsed.message.type !== 'heartbeat' && parsed.message.seq <= this.lastRemoteSeq) {
       return;
     }
@@ -151,6 +155,7 @@ export class BluetoothChessPeer {
   }
 
   public markConnected(): void {
+    if (this.closed || this.connected) return;
     this.connected = true;
     this.onConnectionChange?.('connected');
   }

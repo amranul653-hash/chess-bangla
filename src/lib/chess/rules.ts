@@ -61,7 +61,8 @@ export function tryMakeMove(
   fen: string,
   from: Square,
   to: Square,
-  promotion?: 'q' | 'r' | 'b' | 'n'
+  promotion?: 'q' | 'r' | 'b' | 'n',
+  plyOverride?: number
 ): {
   valid: boolean;
   nextFen: string;
@@ -70,13 +71,22 @@ export function tryMakeMove(
   status: BoardStatusInfo;
 } {
   const chess = new Chess(fen);
+  const moverColor = chess.turn();
+  const moveNumberBefore = chess.moveNumber();
   try {
     const move = chess.move({ from, to, promotion });
     if (!move) {
       return { valid: false, nextFen: fen, status: getBoardStatus(fen) };
     }
     const nextFen = chess.fen();
-    const ply = chess.history().length;
+    const computedPly = Math.max(
+      1,
+      (moveNumberBefore - 1) * 2 + (moverColor === 'w' ? 1 : 2)
+    );
+    const ply =
+      typeof plyOverride === 'number' && Number.isInteger(plyOverride) && plyOverride > 0
+        ? plyOverride
+        : computedPly;
     const record: MoveRecord = {
       ply,
       san: move.san,

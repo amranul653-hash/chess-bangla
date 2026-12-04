@@ -477,7 +477,8 @@ export const PlayPage: React.FC = () => {
             fen,
             res.from as Square,
             res.to as Square,
-            res.promotion
+            res.promotion,
+            moves.length + 1
           );
           if (outcome.valid && outcome.record) {
             recordMove(outcome.record.color, outcome.record.ply);
@@ -798,7 +799,7 @@ export const PlayPage: React.FC = () => {
     to: Square,
     promotion?: 'q' | 'r' | 'b' | 'n'
   ) => {
-    const outcome = tryMakeMove(fen, from, to, promotion);
+    const outcome = tryMakeMove(fen, from, to, promotion, moves.length + 1);
     if (!outcome.valid || !outcome.record) return;
     recordMove(outcome.record.color, outcome.record.ply);
     setFen(outcome.nextFen);

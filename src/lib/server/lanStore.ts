@@ -568,7 +568,13 @@ export function applyLanMatchMove(params: {
     }
   }
 
-  const outcome = tryMakeMove(match.fen, params.from, params.to, params.promotion);
+  const outcome = tryMakeMove(
+    match.fen,
+    params.from,
+    params.to,
+    params.promotion,
+    match.moves.length + 1
+  );
   if (!outcome.valid || !outcome.record) {
     return { ok: false, statusCode: 400, error: 'Illegal move' };
   }

@@ -12,6 +12,7 @@ import {
   type BluetoothDeviceInfo,
 } from '../lib/lan/bluetooth-peer';
 import type { LanMessage } from '../lib/lan/lan-message-schema';
+import { applyIncomingP2pMove, executeLocalP2pMove } from '../lib/lan/p2pProtocol';
 import {
   filterDiscoverableLanHosts,
   generateFourDigitRoomCode,
@@ -212,6 +213,7 @@ export function useLanGame(
 
   const stateRef = useRef(state);
   stateRef.current = state;
+  const handshakeSentForPeerRef = useRef<object | null>(null);
 
   const { clock, resetClock, recordMove, setPaused, syncFromHost } = useChessClock(
     state.timeControlId,
@@ -233,6 +235,8 @@ export function useLanGame(
       },
     }
   );
+  const clockRef = useRef(clock);
+  clockRef.current = clock;
 
   const persistCompletedSummary = useCallback(
     (finalState: LanGameState, res: Exclude<GameResult, '*'>, reason: GameResultReason) => {
@@ -1794,8 +1798,20 @@ export function useLanGame(
           return;
 
         case 'handshake': {
-          setState((p) => ({ ...p, remoteName: msg.playerName }));
+          lastHeartbeatRef.current = Date.now();
           if (cur.role === 'host') {
+            if (cur.status === 'playing' && cur.moves.length > 0) {
+              const latestClock = clockRef.current;
+              peerRef.current?.send({
+                type: 'reconnect_state',
+                fen: cur.fen,
+                moves: cur.moves,
+                whiteMs: latestClock.whiteMs,
+                blackMs: latestClock.blackMs,
+              });
+              setState((p) => ({ ...p, remoteName: msg.playerName, opponentDisconnected: false }));
+              return;
+            }
             const tc = TIME_CONTROLS[cur.timeControlId];
             const startFen = new Chess().fen();
             startedAtRef.current = Date.now();
@@ -1811,6 +1827,24 @@ export function useLanGame(
               whiteMs: tc.initialMs,
               blackMs: tc.initialMs,
             });
+            const nextChat = [
+              createSystemChatMessage('player_joined', {
+                whiteName: cur.localColor === 'w' ? cur.localName : msg.playerName,
+                blackName: cur.localColor === 'b' ? cur.localName : msg.playerName,
+              }),
+            ];
+            stateRef.current = {
+              ...cur,
+              remoteName: msg.playerName,
+              status: 'playing',
+              fen: startFen,
+              moves: [],
+              lastMove: null,
+              result: '*',
+              reason: null,
+              opponentDisconnected: false,
+              chatMessages: nextChat,
+            };
             setState((p) => ({
               ...p,
               remoteName: msg.playerName,
@@ -1820,22 +1854,44 @@ export function useLanGame(
               lastMove: null,
               result: '*',
               reason: null,
-              chatMessages: [
-                createSystemChatMessage('player_joined', {
-                  whiteName: cur.localColor === 'w' ? cur.localName : msg.playerName,
-                  blackName: cur.localColor === 'b' ? cur.localName : msg.playerName,
-                }),
-              ],
+              opponentDisconnected: false,
+              chatMessages: nextChat,
             }));
+          } else {
+            setState((p) => ({ ...p, remoteName: msg.playerName }));
           }
           return;
         }
 
         case 'game_start': {
+          lastHeartbeatRef.current = Date.now();
+          if (cur.status === 'playing' && cur.moves.length > 0) {
+            return;
+          }
           const guestColor: PlayerColor = msg.hostColor === 'w' ? 'b' : 'w';
           startedAtRef.current = Date.now();
           savedResultRef.current = false;
           resetClock(msg.timeControlId);
+          const nextChat = [
+            createSystemChatMessage('player_joined', {
+              whiteName: msg.hostColor === 'w' ? msg.hostName : msg.guestName,
+              blackName: msg.hostColor === 'b' ? msg.hostName : msg.guestName,
+            }),
+          ];
+          stateRef.current = {
+            ...cur,
+            remoteName: msg.hostName,
+            localColor: guestColor,
+            timeControlId: msg.timeControlId,
+            fen: msg.initialFen,
+            moves: [],
+            lastMove: null,
+            status: 'playing',
+            result: '*',
+            reason: null,
+            opponentDisconnected: false,
+            chatMessages: nextChat,
+          };
           setState((p) => ({
             ...p,
             remoteName: msg.hostName,
@@ -1847,60 +1903,63 @@ export function useLanGame(
             status: 'playing',
             result: '*',
             reason: null,
-            chatMessages: [
-              createSystemChatMessage('player_joined', {
-                whiteName: msg.hostColor === 'w' ? msg.hostName : msg.guestName,
-                blackName: msg.hostColor === 'b' ? msg.hostName : msg.guestName,
-              }),
-            ],
+            opponentDisconnected: false,
+            chatMessages: nextChat,
           }));
           return;
         }
 
         case 'move': {
-          if (cur.status !== 'playing') return;
-          const chess = new Chess(cur.fen);
-          const expectedTurn = chess.turn();
-          if (expectedTurn === cur.localColor) return;
-          if (msg.ply !== cur.moves.length + 1) return;
-
-          const outcome = tryMakeMove(cur.fen, msg.from as Square, msg.to as Square, msg.promotion);
-          if (!outcome.valid || !outcome.record) {
-            peerRef.current?.send({
-              type: 'error',
-              code: 'ILLEGAL_MOVE',
-              message: 'Move rejected by chess.js',
-            });
+          const applied = applyIncomingP2pMove(cur, msg);
+          if (!applied.ok) {
+            if (applied.reason === 'illegal_move') {
+              peerRef.current?.send({
+                type: 'error',
+                code: 'ILLEGAL_MOVE',
+                message: 'Move rejected by chess.js',
+              });
+            }
             return;
           }
 
           if (cur.role === 'host') {
-            recordMove(expectedTurn, outcome.record.ply);
+            recordMove(applied.expectedTurn, applied.record.ply);
           } else {
-            syncFromHost(msg.whiteMs, msg.blackMs, outcome.status.turn, false);
+            syncFromHost(msg.whiteMs, msg.blackMs, applied.status.turn, false);
           }
+
+          const nextMoves = [...cur.moves, applied.record];
+          const nextLastMove = { from: msg.from as Square, to: msg.to as Square };
+          stateRef.current = {
+            ...cur,
+            fen: applied.nextFen,
+            moves: nextMoves,
+            lastMove: nextLastMove,
+            incomingDrawOffer: false,
+            outgoingDrawOffer: false,
+          };
 
           setState((p) => ({
             ...p,
-            fen: outcome.nextFen,
-            moves: [...p.moves, outcome.record!],
-            lastMove: { from: msg.from as Square, to: msg.to as Square },
+            fen: applied.nextFen,
+            moves: [...p.moves, applied.record],
+            lastMove: nextLastMove,
             incomingDrawOffer: false,
             outgoingDrawOffer: false,
             chatMessages:
-              !outcome.status.isGameOver && outcome.status.inCheck
+              !applied.status.isGameOver && applied.status.inCheck
                 ? appendChatMessageIdempotent(
                     p.chatMessages,
-                    createSystemChatMessage('check', { checkTurn: outcome.status.turn })
+                    createSystemChatMessage('check', { checkTurn: applied.status.turn })
                   )
                 : p.chatMessages,
           }));
 
-          if (outcome.status.isGameOver && outcome.status.result !== '*' && outcome.status.reason) {
+          if (applied.status.isGameOver && applied.status.result !== '*' && applied.status.reason) {
             endMatch(
               cur.role === 'host' ? 'host_broadcast' : 'remote',
-              outcome.status.result,
-              outcome.status.reason
+              applied.status.result,
+              applied.status.reason
             );
           }
           return;
@@ -2032,14 +2091,23 @@ export function useLanGame(
   const wirePeer = useCallback(
     (peer: LanWebRtcPeer | BluetoothChessPeer, role: 'host' | 'guest', localName: string) => {
       peerRef.current = peer;
+      handshakeSentForPeerRef.current = null;
       peer.onMessage = handleIncomingMessage;
       peer.onConnectionChange = (connState) => {
+        if (connState === 'connected') {
+          lastHeartbeatRef.current = Date.now();
+        }
         setState((p) => ({
           ...p,
           connectionState: connState,
           opponentDisconnected: connState === 'reconnecting' || connState === 'disconnected',
         }));
-        if (connState === 'connected' && role === 'guest') {
+        if (
+          connState === 'connected' &&
+          role === 'guest' &&
+          handshakeSentForPeerRef.current !== peer
+        ) {
+          handshakeSentForPeerRef.current = peer;
           peer.send({ type: 'handshake', playerName: localName, role: 'guest' });
         }
         if (connState === 'reconnecting' || connState === 'disconnected') {
@@ -2062,18 +2130,20 @@ export function useLanGame(
     ) {
       return;
     }
+    lastHeartbeatRef.current = Date.now();
     const id = window.setInterval(() => {
       peerRef.current?.send({
         type: 'heartbeat',
         pingId: Math.random().toString(36).slice(2, 8),
       });
       if (stateRef.current.role === 'host') {
+        const latestClock = clockRef.current;
         peerRef.current?.send({
           type: 'clock_sync',
-          whiteMs: clock.whiteMs,
-          blackMs: clock.blackMs,
-          activeColor: clock.activeColor,
-          paused: clock.paused,
+          whiteMs: latestClock.whiteMs,
+          blackMs: latestClock.blackMs,
+          activeColor: latestClock.activeColor,
+          paused: latestClock.paused,
         });
       }
       if (Date.now() - lastHeartbeatRef.current > 12000) {
@@ -2081,7 +2151,7 @@ export function useLanGame(
       }
     }, 3000);
     return () => window.clearInterval(id);
-  }, [state.status, state.transportMode, clock.whiteMs, clock.blackMs, clock.activeColor, clock.paused]);
+  }, [state.status, state.transportMode]);
 
   const cleanupBtScanListeners = useCallback(async () => {
     const cur = btScanListenersRef.current;
@@ -2213,7 +2283,6 @@ export function useLanGame(
       await btPeer.attachListeners();
       const res = await getBluetoothChessPlugin().connectToDevice({ address });
       btPeer.markConnected();
-      btPeer.send({ type: 'handshake', playerName: cleanName, role: 'guest' });
       setState((p) => ({
         ...p,
         remoteName: res.deviceName || p.remoteName,
@@ -2381,7 +2450,7 @@ export function useLanGame(
     const chess = new Chess(cur.fen);
     if (chess.turn() !== cur.localColor) return false;
 
-    const outcome = tryMakeMove(cur.fen, from, to, promotion);
+    const outcome = tryMakeMove(cur.fen, from, to, promotion, cur.moves.length + 1);
     if (!outcome.valid || !outcome.record) return false;
 
     if (cur.transportMode === 'local_ws' && cur.lanMatchId) {
@@ -2536,37 +2605,51 @@ export function useLanGame(
       return true;
     }
 
-    recordMove(cur.localColor, outcome.record.ply);
-    peerRef.current?.send({
-      type: 'move',
-      ply: outcome.record.ply,
+    const p2pOutcome = executeLocalP2pMove(cur, {
       from,
       to,
       promotion,
-      san: outcome.record.san,
-      fenAfter: outcome.nextFen,
-      whiteMs: clock.whiteMs,
-      blackMs: clock.blackMs,
+      whiteMs: clockRef.current.whiteMs,
+      blackMs: clockRef.current.blackMs,
     });
+    if (!p2pOutcome.ok) return false;
+
+    recordMove(cur.localColor, p2pOutcome.record.ply);
+    peerRef.current?.send(p2pOutcome.outgoingPayload);
+
+    const nextMoves = [...cur.moves, p2pOutcome.record];
+    const nextLastMove = { from, to };
+    stateRef.current = {
+      ...cur,
+      fen: p2pOutcome.nextFen,
+      moves: nextMoves,
+      lastMove: nextLastMove,
+      incomingDrawOffer: false,
+      outgoingDrawOffer: false,
+    };
 
     setState((p) => ({
       ...p,
-      fen: outcome.nextFen,
-      moves: [...p.moves, outcome.record!],
-      lastMove: { from, to },
+      fen: p2pOutcome.nextFen,
+      moves: [...p.moves, p2pOutcome.record],
+      lastMove: nextLastMove,
       incomingDrawOffer: false,
       outgoingDrawOffer: false,
       chatMessages:
-        !outcome.status.isGameOver && outcome.status.inCheck
+        !p2pOutcome.status.isGameOver && p2pOutcome.status.inCheck
           ? appendChatMessageIdempotent(
               p.chatMessages,
-              createSystemChatMessage('check', { checkTurn: outcome.status.turn })
+              createSystemChatMessage('check', { checkTurn: p2pOutcome.status.turn })
             )
           : p.chatMessages,
     }));
 
-    if (outcome.status.isGameOver && outcome.status.result !== '*' && outcome.status.reason) {
-      endMatch('host_broadcast', outcome.status.result, outcome.status.reason);
+    if (
+      p2pOutcome.status.isGameOver &&
+      p2pOutcome.status.result !== '*' &&
+      p2pOutcome.status.reason
+    ) {
+      endMatch('host_broadcast', p2pOutcome.status.result, p2pOutcome.status.reason);
     }
     return true;
   };
