@@ -84,4 +84,21 @@ if ($missingPerms.Count -gt 0) {
   Write-Host "AndroidManifest.xml already contains Bluetooth permissions"
 }
 
-Write-Host "Android Bluetooth setup complete! Now run 'npm run build', 'npx cap sync android', and build APK."
+# 4. Ensure rgcfaIncludeGoogle = true in android/variables.gradle for native Google Sign-In
+$variablesPath = Join-Path $projectRoot "android\variables.gradle"
+if (Test-Path $variablesPath) {
+  $varsContent = Get-Content -Path $variablesPath -Raw
+  if ($varsContent -match 'rgcfaIncludeGoogle\s*=\s*false') {
+    $varsContent = $varsContent -replace 'rgcfaIncludeGoogle\s*=\s*false', 'rgcfaIncludeGoogle = true'
+    Write-Utf8NoBom -Path $variablesPath -Content $varsContent
+    Write-Host "Updated rgcfaIncludeGoogle = true in android/variables.gradle"
+  } elseif ($varsContent -notmatch 'rgcfaIncludeGoogle') {
+    $varsContent = $varsContent -replace '(ext\s*\{)', "`$1`r`n    rgcfaIncludeGoogle = true"
+    Write-Utf8NoBom -Path $variablesPath -Content $varsContent
+    Write-Host "Added rgcfaIncludeGoogle = true to android/variables.gradle"
+  } else {
+    Write-Host "android/variables.gradle already enables rgcfaIncludeGoogle"
+  }
+}
+
+Write-Host "Android Bluetooth & Google Sign-In setup complete! Now run 'npm run build', 'npx cap sync android', and build APK."

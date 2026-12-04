@@ -24,6 +24,7 @@ import { useApp } from '../../lib/i18n/useTranslation';
 import { BrandMark } from '../ui/BrandMark';
 import { GoogleGIcon, UserAvatar } from '../ui/GoogleBrandIcon';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
+import { AppUpdateBanner } from './AppUpdateBanner';
 import { ChessCoachChat } from '../chat/ChessCoachChat';
 
 interface AppShellProps {
@@ -378,6 +379,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           }
         >
           {!isImmersiveGame && <OfflineIndicator />}
+          {!isImmersiveGame && <AppUpdateBanner />}
           {authError && (
             <div
               role="alert"

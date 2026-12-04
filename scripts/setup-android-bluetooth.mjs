@@ -121,4 +121,83 @@ if (missingPerms.length > 0) {
   console.log('AndroidManifest.xml already contains Bluetooth permissions');
 }
 
-console.log('Android Bluetooth setup complete!');
+// 4. Ensure rgcfaIncludeGoogle = true in android/variables.gradle for native Google Sign-In
+const variablesPath = path.join(projectRoot, 'android', 'variables.gradle');
+if (fs.existsSync(variablesPath)) {
+  let varsContent = stripBom(fs.readFileSync(variablesPath, 'utf8'));
+  if (/rgcfaIncludeGoogle\s*=\s*false/.test(varsContent)) {
+    varsContent = varsContent.replace(/rgcfaIncludeGoogle\s*=\s*false/, 'rgcfaIncludeGoogle = true');
+    writeUtf8NoBom(variablesPath, varsContent);
+    console.log('Updated rgcfaIncludeGoogle = true in android/variables.gradle');
+  } else if (!varsContent.includes('rgcfaIncludeGoogle')) {
+    varsContent = varsContent.replace(/(ext\s*\{)/, '$1\n    rgcfaIncludeGoogle = true');
+    writeUtf8NoBom(variablesPath, varsContent);
+    console.log('Added rgcfaIncludeGoogle = true to android/variables.gradle');
+  } else {
+    console.log('android/variables.gradle already enables rgcfaIncludeGoogle');
+  }
+}
+
+// 5. Update versionCode & versionName in android/app/build.gradle when provided by CI
+const buildGradlePath = path.join(projectRoot, 'android', 'app', 'build.gradle');
+const rawVersionCode = (process.env.ANDROID_VERSION_CODE ?? '').trim();
+const rawVersionName = (process.env.ANDROID_VERSION_NAME ?? '').trim();
+if (fs.existsSync(buildGradlePath) && rawVersionCode && rawVersionName) {
+  const parsedCode = Number.parseInt(rawVersionCode, 10);
+  if (Number.isFinite(parsedCode) && parsedCode > 0) {
+    let gradleContent = stripBom(fs.readFileSync(buildGradlePath, 'utf8'));
+    gradleContent = gradleContent.replace(/versionCode\s+\d+/, `versionCode ${parsedCode}`);
+    gradleContent = gradleContent.replace(
+      /versionName\s+"[^"]*"/,
+      `versionName "${rawVersionName.replace(/"/g, '')}"`
+    );
+    writeUtf8NoBom(buildGradlePath, gradleContent);
+    console.log(`Updated Android versionCode=${parsedCode}, versionName=${rawVersionName}`);
+  }
+}
+
+// 6. In CI builds (freshly generated android/), apply Chess Bangla launcher icon assets
+if (process.env.CI === 'true') {
+  const resDir = path.join(androidMainDir, 'res');
+  const maskableSrc = path.join(projectRoot, 'public', 'pwa-maskable-512x512.png');
+  const fallbackSrc = path.join(projectRoot, 'public', 'app-icon.png');
+  const artSrc = fs.existsSync(maskableSrc) ? maskableSrc : fallbackSrc;
+
+  if (fs.existsSync(resDir) && fs.existsSync(artSrc)) {
+    const drawableNoDpiDir = path.join(resDir, 'drawable-nodpi');
+    const valuesDir = path.join(resDir, 'values');
+    const anyDpiDir = path.join(resDir, 'mipmap-anydpi-v26');
+    const xxxhdpiDir = path.join(resDir, 'mipmap-xxxhdpi');
+
+    fs.mkdirSync(drawableNoDpiDir, { recursive: true });
+    fs.mkdirSync(valuesDir, { recursive: true });
+    fs.mkdirSync(anyDpiDir, { recursive: true });
+    fs.mkdirSync(xxxhdpiDir, { recursive: true });
+
+    fs.copyFileSync(artSrc, path.join(drawableNoDpiDir, 'ic_launcher_art.png'));
+    if (fs.existsSync(fallbackSrc)) {
+      fs.copyFileSync(fallbackSrc, path.join(xxxhdpiDir, 'ic_launcher.png'));
+      fs.copyFileSync(fallbackSrc, path.join(xxxhdpiDir, 'ic_launcher_round.png'));
+    }
+
+    writeUtf8NoBom(
+      path.join(valuesDir, 'ic_launcher_background.xml'),
+      '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">#1F120A</color>\n</resources>\n'
+    );
+
+    const adaptiveXml =
+      '<?xml version="1.0" encoding="utf-8"?>\n' +
+      '<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n' +
+      '    <background android:drawable="@color/ic_launcher_background" />\n' +
+      '    <foreground>\n' +
+      '        <inset android:drawable="@drawable/ic_launcher_art" android:inset="6%" />\n' +
+      '    </foreground>\n' +
+      '</adaptive-icon>\n';
+
+    writeUtf8NoBom(path.join(anyDpiDir, 'ic_launcher.xml'), adaptiveXml);
+    writeUtf8NoBom(path.join(anyDpiDir, 'ic_launcher_round.xml'), adaptiveXml);
+    console.log('Applied Chess Bangla adaptive launcher icon in CI');
+  }
+}
+
+console.log('Android Bluetooth & Google Sign-In setup complete!');

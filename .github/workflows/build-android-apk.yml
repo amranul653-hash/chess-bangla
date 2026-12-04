@@ -10,10 +10,21 @@ on:
 jobs:
   build-apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Compute App Version & Tag
+        run: |
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          VERSION_NAME="1.0.${GITHUB_RUN_NUMBER}"
+          TAG_NAME="v${VERSION_NAME}"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
+          echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -27,12 +38,12 @@ jobs:
           java-version: '21'
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Ensure Capacitor CLI & Android packages are available
         run: |
           if [ ! -d node_modules/@capacitor/cli ] || [ ! -d node_modules/@capacitor/android ]; then
-            npm install --no-save @capacitor/cli@^8 @capacitor/android@^8
+            npm install --legacy-peer-deps --no-save @capacitor/cli@^8 @capacitor/android@^8
           fi
 
       - name: Run unit tests & TypeScript check
@@ -40,15 +51,28 @@ jobs:
           npm test
           npm run lint
 
-      - name: Build web bundle
+      - name: Build web bundle with release version metadata
+        env:
+          VITE_APP_VERSION: ${{ env.VERSION_NAME }}
+          VITE_APP_VERSION_CODE: ${{ env.VERSION_CODE }}
+          VITE_GITHUB_REPO: ${{ github.repository }}
         run: npm run build
 
-      - name: Prepare Capacitor Android project & Bluetooth plugin
+      - name: Prepare Capacitor Android project, Bluetooth plugin & Google Sign-In
+        env:
+          CI: 'true'
+          ANDROID_VERSION_CODE: ${{ env.VERSION_CODE }}
+          ANDROID_VERSION_NAME: ${{ env.VERSION_NAME }}
+          ANDROID_GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           if [ ! -d android ]; then
             npx cap add android
           fi
           node scripts/setup-android-bluetooth.mjs
+          if [ -n "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+            echo "Decoded google-services.json into android/app/google-services.json"
+          fi
           npx cap sync android
 
       - name: Build Debug APK
@@ -58,7 +82,7 @@ jobs:
           ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../ChessBangla-debug.apk
 
-      - name: Build Signed Release APK (optional, when keystore secrets are configured)
+      - name: Build Signed Release APK (when keystore secrets are configured)
         if: >-
           ${{
             secrets.ANDROID_KEYSTORE_BASE64 != '' &&
@@ -82,7 +106,7 @@ jobs:
           cp app/build/outputs/apk/release/app-release.apk ../ChessBangla-release.apk
           rm -f app/release-keystore.jks
 
-      - name: Upload ChessBangla APK
+      - name: Upload ChessBangla APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ChessBangla-APK
@@ -91,3 +115,34 @@ jobs:
             ChessBangla-release.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub Release for In-App Auto Update
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+          if [ -f ChessBangla-release.apk ]; then
+            APK_FILE="ChessBangla-release.apk"
+            SIGN_NOTE="Signed Release APK (supports direct in-place Android update)."
+          else
+            APK_FILE="ChessBangla-debug.apk"
+            SIGN_NOTE="Debug APK (add keystore GitHub Secrets to publish signed release updates)."
+          fi
+
+          cat > release_notes.md <<EOF
+          নতুন আপডেট (${TAG_NAME}): ${COMMIT_MSG}
+
+          ${SIGN_NOTE}
+
+          <!-- chessbangla-meta: {"versionCode": ${VERSION_CODE}, "versionName": "${VERSION_NAME}"} -->
+          EOF
+
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "$APK_FILE" --clobber
+            gh release edit "$TAG_NAME" --notes-file release_notes.md --latest
+          else
+            gh release create "$TAG_NAME" "$APK_FILE" \
+              --title "Chess Bangla ${TAG_NAME}" \
+              --notes-file release_notes.md \
+              --latest
+          fi
