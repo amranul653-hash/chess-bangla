@@ -4,11 +4,9 @@ import {
   ArrowRight,
   BookOpen,
   Crown,
-  Download,
   Flame,
   Gamepad2,
   Puzzle,
-  Smartphone,
   Sparkles,
   Trophy,
 } from 'lucide-react';
@@ -16,6 +14,7 @@ import { useApp } from '../lib/i18n/useTranslation';
 import { getLevelForXp } from '../config/xp';
 import { resolveGreetingName } from '../lib/auth/userProfileHelpers';
 import { UserAvatar } from '../components/ui/GoogleBrandIcon';
+import { PublicApkDownloadSection } from '../components/ui/PublicApkDownloadSection';
 import { usePublicApkRelease } from '../hooks/usePublicApkRelease';
 
 export const DashboardPage: React.FC = () => {
@@ -208,85 +207,14 @@ export const DashboardPage: React.FC = () => {
       {/* Bottom Row: Android APK Download + Premium Upsell */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
         {!apk.isNativeAndroid && (
-          <section
-            data-testid="home-apk-download-section"
-            className="lg:col-span-7 rounded-2xl border border-emerald-500/30 bg-white dark:bg-[#10192B] p-6 flex flex-col justify-between gap-5"
-          >
-            <div className="space-y-2.5">
-              <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                <Smartphone className="w-4 h-4 shrink-0" />
-                <span>
-                  {language === 'bn'
-                    ? 'Android অ্যাপ · বিনামূল্যে ডাউনলোড'
-                    : 'Android App · Free APK Download'}
-                </span>
-              </div>
-              <h2 className="text-xl font-extrabold tracking-tight text-slate-900 dark:text-white text-balance">
-                {language === 'bn'
-                  ? 'ফোনে খেলুন Chess বাংলা Android অ্যাপ'
-                  : 'Play Chess বাংলা on Your Android Phone'}
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-                {language === 'bn'
-                  ? 'সরাসরি Android APK ডাউনলোড করে অফলাইন AI ম্যাচ, ব্লুটুথ ১ বনাম ১ ও দ্রুত টাচ বোর্ডের অভিজ্ঞতা নিন।'
-                  : 'Download the official Android APK for offline AI matches, nearby Bluetooth 1v1 games, and native touch controls.'}
-              </p>
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums pt-0.5">
-                <span>
-                  {apk.versionLabel
-                    ? `${language === 'bn' ? 'সংস্করণ' : 'Version'} ${apk.versionLabel}`
-                    : language === 'bn'
-                    ? 'সর্বশেষ রিলিজ'
-                    : 'Latest Release'}
-                </span>
-                {apk.sizeLabel && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span>{apk.sizeLabel}</span>
-                  </>
-                )}
-                <span aria-hidden="true">·</span>
-                <span>{apk.assetName}</span>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <a
-                href={apk.downloadUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                download={apk.assetName}
-                data-testid="home-download-apk-btn"
-                className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm shadow-sm transition-colors whitespace-nowrap shrink-0"
-              >
-                <Download className="w-4 h-4 shrink-0" />
-                <span>
-                  {language === 'bn'
-                    ? apk.versionLabel
-                      ? `APK ডাউনলোড (${apk.versionLabel})`
-                      : 'APK ডাউনলোড করুন'
-                    : apk.versionLabel
-                    ? `Download APK (${apk.versionLabel})`
-                    : 'Download APK'}
-                </span>
-              </a>
-              <Link
-                to="/download"
-                data-testid="home-apk-guide-link"
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl border border-slate-300 dark:border-slate-700 hover:border-emerald-500/50 text-xs font-bold text-slate-700 dark:text-slate-200 transition-colors whitespace-nowrap shrink-0"
-              >
-                <span>{language === 'bn' ? 'ইনস্টল গাইড' : 'Install Guide'}</span>
-                <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-              </Link>
-            </div>
-          </section>
+          <PublicApkDownloadSection variant="dashboard" className="lg:col-span-7" />
         )}
 
         <section
           data-testid="home-premium-section"
           className={`${
-            apk.isNativeAndroid ? 'lg:col-span-6' : 'lg:col-span-5'
-          } rounded-2xl border border-amber-500/30 bg-gradient-to-b from-amber-500/10 to-transparent p-6 flex flex-col justify-between gap-4`}
+            apk.isNativeAndroid ? 'lg:col-span-12' : 'lg:col-span-5'
+          } rounded-2xl border border-amber-500/30 bg-white dark:bg-[#10192B] p-6 flex flex-col justify-between gap-4`}
         >
           <div className="space-y-3">
             <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center">

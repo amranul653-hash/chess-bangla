@@ -420,7 +420,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           <footer className="border-t border-slate-200 dark:border-slate-800/80 px-6 py-5 pb-28 lg:pb-5 text-xs text-slate-500 dark:text-slate-400">
           <div className="max-w-[1280px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
             <div className="font-medium">{t.footerCredit}</div>
-            <div className="flex flex-wrap items-center gap-4">
+            <div className="flex flex-wrap items-center gap-4 lg:pr-40">
               <Link
                 to="/download"
                 data-testid="footer-download-apk-link"

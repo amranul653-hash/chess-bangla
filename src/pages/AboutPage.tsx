@@ -2,6 +2,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { BookOpen, Cpu, Gamepad2, Puzzle, WifiOff } from 'lucide-react';
 import { BrandMark } from '../components/ui/BrandMark';
+import { PublicApkDownloadSection } from '../components/ui/PublicApkDownloadSection';
 import { useApp } from '../lib/i18n/useTranslation';
 
 export const AboutPage: React.FC = () => {
@@ -115,6 +116,9 @@ export const AboutPage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* Direct Android APK Download Section */}
+      <PublicApkDownloadSection variant="about" />
     </div>
   );
 };

@@ -206,18 +206,10 @@ export const DownloadApkPage: React.FC = () => {
               rel="noopener noreferrer"
               download={apk.assetName}
               data-testid="download-apk-primary-btn"
-              className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 min-h-[48px] rounded-xl bg-[#81B64C] hover:bg-[#8EC457] active:translate-y-[1px] border-b-[4px] border-[#4E7827] text-white font-extrabold text-sm tracking-wide shadow-md transition-all whitespace-nowrap"
+              className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 min-h-[48px] rounded-xl bg-emerald-500 hover:bg-emerald-400 active:translate-y-[1px] border-b-[4px] border-emerald-700 text-slate-950 font-extrabold text-sm tracking-wide shadow-md transition-all whitespace-nowrap shrink-0"
             >
               <Download className="w-4 h-4 shrink-0" />
-              <span>
-                {language === 'bn'
-                  ? apk.versionLabel
-                    ? `APK ডাউনলোড (${apk.versionLabel})`
-                    : 'Android APK ডাউনলোড করুন'
-                  : apk.versionLabel
-                  ? `Download APK (${apk.versionLabel})`
-                  : 'Download Android APK'}
-              </span>
+              <span>{language === 'bn' ? 'এখনই ডাউনলোড করুন' : 'Download Now'}</span>
             </a>
 
             <div className="flex items-center gap-2">
