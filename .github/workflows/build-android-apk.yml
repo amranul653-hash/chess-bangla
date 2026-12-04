@@ -70,7 +70,7 @@ jobs:
           fi
           node scripts/setup-android-bluetooth.mjs
           if [ -n "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" ]; then
-            echo "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+            printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/google-services.json
             echo "Decoded google-services.json into android/app/google-services.json"
           fi
           npx cap sync android
@@ -83,36 +83,31 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk ../ChessBangla-debug.apk
 
       - name: Build Signed Release APK (when keystore secrets are configured)
-        if: >-
-          ${{
-            secrets.ANDROID_KEYSTORE_BASE64 != '' &&
-            secrets.ANDROID_KEYSTORE_PASSWORD != '' &&
-            secrets.ANDROID_KEY_ALIAS != '' &&
-            secrets.ANDROID_KEY_PASSWORD != ''
-          }}
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/release-keystore.jks
-          cd android
-          ./gradlew assembleRelease --no-daemon \
-            -Pandroid.injected.signing.store.file="$PWD/app/release-keystore.jks" \
-            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
-            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
-            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
-          cp app/build/outputs/apk/release/app-release.apk ../ChessBangla-release.apk
-          rm -f app/release-keystore.jks
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/release-keystore.jks
+            cd android
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$PWD/app/release-keystore.jks" \
+              -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+            cp app/build/outputs/apk/release/app-release.apk ../ChessBangla-release.apk
+            rm -f app/release-keystore.jks
+          else
+            echo "Keystore secrets not configured; skipping signed release APK."
+          fi
 
       - name: Upload ChessBangla APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: ChessBangla-APK
-          path: |
-            ChessBangla-debug.apk
-            ChessBangla-release.apk
+          path: ChessBangla-*.apk
           if-no-files-found: error
           retention-days: 30
 
