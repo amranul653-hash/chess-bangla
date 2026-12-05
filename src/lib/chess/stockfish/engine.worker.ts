@@ -169,15 +169,23 @@ function quiescence(chess: Chess, alpha: number, beta: number, maximizing: boole
   }
 }
 
-function minimax(chess: Chess, depth: number, alpha: number, beta: number, maximizing: boolean): number {
+function minimax(
+  chess: Chess,
+  depth: number,
+  alpha: number,
+  beta: number,
+  maximizing: boolean,
+  deadlineMs: number,
+  qDepth = 2
+): number {
   if (chess.isGameOver()) {
     const evalVal = evaluateBoardWhite(chess);
     if (evalVal > 90000) return evalVal + depth;
     if (evalVal < -90000) return evalVal - depth;
     return 0;
   }
-  if (depth <= 0) {
-    return quiescence(chess, alpha, beta, maximizing, 2);
+  if (depth <= 0 || Date.now() >= deadlineMs) {
+    return quiescence(chess, alpha, beta, maximizing, qDepth);
   }
 
   const moves = orderMoves(chess.moves({ verbose: true }) as Move[]);
@@ -186,7 +194,7 @@ function minimax(chess: Chess, depth: number, alpha: number, beta: number, maxim
     let maxEval = -Infinity;
     for (const m of moves) {
       chess.move(m);
-      const ev = minimax(chess, depth - 1, alpha, beta, false);
+      const ev = minimax(chess, depth - 1, alpha, beta, false, deadlineMs, qDepth);
       chess.undo();
       if (ev > maxEval) maxEval = ev;
       if (ev > alpha) alpha = ev;
@@ -197,7 +205,7 @@ function minimax(chess: Chess, depth: number, alpha: number, beta: number, maxim
     let minEval = Infinity;
     for (const m of moves) {
       chess.move(m);
-      const ev = minimax(chess, depth - 1, alpha, beta, true);
+      const ev = minimax(chess, depth - 1, alpha, beta, true, deadlineMs, qDepth);
       chess.undo();
       if (ev < minEval) minEval = ev;
       if (ev < beta) beta = ev;
@@ -223,10 +231,20 @@ function searchBestMove(
 
   const maximizing = chess.turn() === 'w';
   const scored: Array<{ move: Move; score: number }> = [];
+  const deadlineMs = Date.now() + (depth >= 4 ? 1300 : 800);
+  const qDepth = depth >= 4 ? 1 : 2;
 
   for (const m of legal) {
     chess.move(m);
-    const score = minimax(chess, Math.max(0, depth - 1), -Infinity, Infinity, !maximizing);
+    const score = minimax(
+      chess,
+      Math.max(0, depth - 1),
+      -Infinity,
+      Infinity,
+      !maximizing,
+      deadlineMs,
+      qDepth
+    );
     chess.undo();
     scored.push({ move: m, score });
   }
@@ -269,6 +287,8 @@ self.onmessage = (event: MessageEvent<EngineRequest>) => {
           ? 1
           : msg.difficulty === 'medium'
           ? 2
+          : msg.difficulty === 'expert'
+          ? 4
           : 3;
       const result = searchBestMove(msg.fen, depth, msg.difficulty);
       if (!result) {

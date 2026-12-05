@@ -33,6 +33,11 @@ test('getOpponentPersona maps Zach to Easy bot and provides bilingual metadata',
 
   const coach = getOpponentPersona('coach', 'medium');
   assert.equal(coach.id, 'coach');
+
+  const vikram = getOpponentPersona('computer', 'expert');
+  assert.equal(vikram.id, 'vikram');
+  assert.equal(vikram.nameEn, 'GM Vikram');
+  assert.equal(vikram.ratingLabel, '2000');
 });
 
 test('buildOpponentDialogue greets on move 0, prioritizes hints, and reacts to checkmate', () => {
@@ -126,4 +131,76 @@ test('groupMovesForHorizontalBar pairs white and black moves in sequence', () =>
   assert.equal(groups[1].moveNumber, 2);
   assert.equal(groups[1].white?.san, 'Nc3');
   assert.equal(groups[1].black, undefined);
+});
+
+test('buildOpponentDialogue recognizes named openings, persona voices, and promotions', () => {
+  const sicilianMoves = playSequence(['e4', 'c5']);
+  const sicilianEn = buildOpponentDialogue({
+    mode: 'computer',
+    difficulty: 'medium',
+    language: 'en',
+    moves: sicilianMoves,
+    turn: 'w',
+    humanColor: 'w',
+    inCheck: false,
+    isGameOver: false,
+    isThinking: false,
+    personaName: 'Maya',
+  });
+  assert.ok(sicilianEn.includes('Sicilian Defense'));
+
+  const italianMoves = playSequence(['e4', 'e5', 'Nf3', 'Nc6', 'Bc4']);
+  const italianBn = buildOpponentDialogue({
+    mode: 'computer',
+    difficulty: 'hard',
+    language: 'bn',
+    moves: italianMoves,
+    turn: 'b',
+    humanColor: 'w',
+    inCheck: false,
+    isGameOver: false,
+    isThinking: false,
+    personaName: 'অর্জুন (Arjun)',
+  });
+  assert.ok(italianBn.includes('ইতালিয়ান গেম'));
+
+  const arjunGreeting = buildOpponentDialogue({
+    mode: 'computer',
+    difficulty: 'hard',
+    language: 'en',
+    moves: [],
+    turn: 'w',
+    humanColor: 'w',
+    inCheck: false,
+    isGameOver: false,
+    isThinking: false,
+    personaName: 'Arjun',
+  });
+  assert.ok(arjunGreeting.includes('Arjun'));
+
+  const promoReply = buildOpponentDialogue({
+    mode: 'local',
+    difficulty: 'easy',
+    language: 'bn',
+    moves: [
+      {
+        ply: 41,
+        from: 'a7',
+        to: 'a8',
+        san: 'a8=Q',
+        color: 'w',
+        piece: 'p',
+        promotion: 'q',
+        fenAfter: 'Q3k3/8/8/8/8/8/8/4K3 b - - 0 21',
+        timestamp: Date.now(),
+      },
+    ],
+    turn: 'b',
+    humanColor: 'w',
+    inCheck: false,
+    isGameOver: false,
+    isThinking: false,
+    personaName: 'Player 2',
+  });
+  assert.ok(promoReply.includes('প্রোমোশন'));
 });

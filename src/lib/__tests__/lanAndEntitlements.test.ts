@@ -138,4 +138,12 @@ test('EntitlementService enforces Free 3/day puzzle limit and Pro unlimited', ()
   );
   assert.equal(proUnlimited.dailyPuzzlesRemaining, null);
   assert.equal(proUnlimited.canPlayStandardPuzzle, true);
+  assert.equal(freeAtLimit.canUseChessCoach, false);
+  assert.equal(freeAtLimit.canUseInGameDialogue, false);
+  assert.equal(proUnlimited.canUseChessCoach, true);
+  assert.equal(proUnlimited.canUseInGameDialogue, false);
+
+  const masterFull = getEntitlementSnapshot('master', 'active', INITIAL_DEMO_PROGRESS, today);
+  assert.equal(masterFull.canUseChessCoach, true);
+  assert.equal(masterFull.canUseInGameDialogue, true);
 });

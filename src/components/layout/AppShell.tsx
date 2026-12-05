@@ -27,6 +27,10 @@ import { GoogleGIcon, UserAvatar } from '../ui/GoogleBrandIcon';
 import { OfflineIndicator, PWAInstallButton } from './PWAInstallButton';
 import { AppUpdateBanner } from './AppUpdateBanner';
 import { ChessCoachChat } from '../chat/ChessCoachChat';
+import {
+  detectNativeCapacitorPlatform,
+  resolveMobileBottomLayout,
+} from '../../lib/layout/mobileLayoutHelpers';
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -51,6 +55,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const location = useLocation();
   const isImmersiveGame = immersivePlayActive;
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const isNativePlatform = detectNativeCapacitorPlatform();
+  const hasFloatingPlayCta = !isImmersiveGame && location.pathname === '/';
+  const mobileLayout = resolveMobileBottomLayout({
+    isNativePlatform,
+    hasFloatingPlayCta,
+  });
 
   const navItems = [
     { to: '/', label: t.nav.home, icon: Home },
@@ -296,18 +306,17 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-            {isImmersiveGame && (
-              <button
-                type="button"
-                data-testid="mobile-header-coach-btn"
-                onClick={() => setCoachOpen(true)}
-                aria-label={language === 'bn' ? 'দাবার কোচ খুলুন' : 'Open Chess Coach'}
-                className="lg:hidden inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] sm:text-xs font-extrabold shadow-sm transition-colors whitespace-nowrap"
-              >
-                <MessageSquare className="w-3.5 h-3.5 shrink-0" />
-                <span>{language === 'bn' ? 'দাবার কোচ' : 'Coach'}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              data-testid="header-coach-btn"
+              onClick={() => setCoachOpen(true)}
+              aria-label={language === 'bn' ? 'দাবার কোচ খুলুন' : 'Open Chess Coach'}
+              title={language === 'bn' ? 'দাবার কোচ' : 'Chess Coach'}
+              className="inline-flex items-center gap-1.5 p-2 sm:px-3 sm:py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold shadow-sm transition-colors whitespace-nowrap shrink-0"
+            >
+              <MessageSquare className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
+              <span className="hidden sm:inline">{language === 'bn' ? 'দাবার কোচ' : 'Chess Coach'}</span>
+            </button>
             <PWAInstallButton />
             <button
               type="button"
@@ -358,7 +367,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
                   to="/account"
                   data-testid="header-profile-link"
                   aria-label={user.displayName}
-                  className="inline-flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full bg-slate-100 dark:bg-[#10192B] border border-emerald-500/35 hover:border-emerald-400 transition-colors max-w-[140px] sm:max-w-[200px]"
+                  className="inline-flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-full bg-slate-100 dark:bg-[#10192B] border border-emerald-500/35 hover:border-emerald-400 transition-colors max-w-[100px] sm:max-w-[200px]"
                 >
                   <UserAvatar
                     photoURL={user.photoURL}
@@ -391,7 +400,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
           className={
             isImmersiveGame
               ? 'flex-1 w-full max-w-[1380px] mx-auto px-2.5 sm:px-5 py-2 md:py-1 h-[calc(100dvh-3.5rem)] md:h-[calc(100dvh-2.5rem)] overflow-hidden flex flex-col'
-              : 'flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 py-5 pb-28 lg:pb-8'
+              : 'flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 py-5 pb-6 lg:pb-8'
           }
         >
           {!isImmersiveGame && <OfflineIndicator />}
@@ -417,10 +426,12 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
         {/* Footer (hidden during locked active gameplay/lessons/puzzles) */}
         {!isImmersiveGame && (
-          <footer className="border-t border-slate-200 dark:border-slate-800/80 px-6 py-5 pb-28 lg:pb-5 text-xs text-slate-500 dark:text-slate-400">
-          <div className="max-w-[1280px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div className="font-medium">{t.footerCredit}</div>
-            <div className="flex flex-wrap items-center gap-4 lg:pr-40">
+          <footer
+            className={`border-t border-slate-200 dark:border-slate-800/80 px-6 py-5 ${mobileLayout.footerPaddingClass} text-xs text-slate-500 dark:text-slate-400`}
+          >
+            <div className="max-w-[1280px] mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
+              <div className="font-medium">{t.footerCredit}</div>
+              <div className="flex flex-wrap items-center justify-center sm:justify-end gap-4">
               <Link
                 to="/download"
                 data-testid="footer-download-apk-link"
@@ -454,7 +465,8 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         <nav
           aria-label="Mobile quick navigation"
           data-testid="mobile-bottom-nav"
-          className="lg:hidden fixed bottom-6 inset-x-3 z-30 h-[58px] rounded-2xl border border-slate-200 dark:border-white/10 bg-white/95 dark:bg-[#1B1A18]/95 backdrop-blur-xl shadow-[0_8px_28px_rgba(0,0,0,0.32)] grid grid-cols-5 px-1"
+          data-native-platform={mobileLayout.isNativePlatform ? 'true' : 'false'}
+          className={mobileLayout.bottomNavClass}
         >
           {mobileBottomTabs.map((item) => {
             const Icon = item.icon;
@@ -518,6 +530,18 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
               </button>
             </div>
             <div className="flex-1 py-4 space-y-1 overflow-y-auto">
+              <button
+                type="button"
+                data-testid="drawer-coach-btn"
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  setCoachOpen(true);
+                }}
+                className="w-full flex items-center gap-3 px-3.5 py-2.5 min-h-[44px] mb-2 rounded-xl text-sm font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-500/15 border border-emerald-500/30 hover:bg-emerald-500/25 transition-colors"
+              >
+                <MessageSquare className="w-4 h-4 shrink-0" />
+                <span>{language === 'bn' ? 'দাবার কোচ' : 'Chess Coach'}</span>
+              </button>
               {[
                 ...navItems,
                 { to: '/learn?tab=endgames', label: language === 'bn' ? 'এন্ডগেমস' : 'Endgames', icon: Crown },

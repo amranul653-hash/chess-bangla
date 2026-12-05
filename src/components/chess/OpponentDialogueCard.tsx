@@ -1,5 +1,7 @@
 import React from 'react';
 import type { PieceSymbol } from 'chess.js';
+import { Lock } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import type { OpponentPersona } from '../../lib/chess/activeGameDialogue';
 import { formatClockMs } from '../../lib/chess/clock';
 import { useApp } from '../../lib/i18n/useTranslation';
@@ -9,6 +11,7 @@ import { ChessPieceSvg } from './ChessPieceSvg';
 interface OpponentDialogueCardProps {
   persona: OpponentPersona;
   dialogueText: string;
+  dialogueLocked?: boolean;
   opponentColor: PlayerColor;
   clockMs: number | null;
   isTurn: boolean;
@@ -60,6 +63,34 @@ const OpponentAvatarIllustration: React.FC<{ persona: OpponentPersona }> = ({ pe
     );
   }
 
+  if (persona.id === 'vikram') {
+    return (
+      <svg viewBox="0 0 64 64" className="w-full h-full" aria-hidden="true">
+        <defs>
+          <linearGradient id="vikramBg" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#F59E0B" />
+            <stop offset="100%" stopColor="#78350F" />
+          </linearGradient>
+        </defs>
+        <rect width="64" height="64" rx="14" fill="url(#vikramBg)" />
+        {/* Blazer & Tie */}
+        <path d="M11 64 C13 47 22 43 32 43 C42 43 51 47 53 64 Z" fill="#0F172A" />
+        <path d="M26 43 L32 54 L38 43 Z" fill="#F8FAFC" />
+        <path d="M30 45 L32 58 L34 45 Z" fill="#D97706" />
+        {/* Neck & Face */}
+        <rect x="27" y="37" width="10" height="8" rx="4" fill="#D9A378" />
+        <circle cx="32" cy="28" r="12.5" fill="#E6B68C" />
+        {/* Silver-streaked GM hair & subtle crown emblem */}
+        <path d="M19 25 C20 13 44 13 45 25 C40 19 24 19 19 25 Z" fill="#1E293B" />
+        <path d="M25 13 L28 9 L32 12 L36 9 L39 13 Z" fill="#FDE047" />
+        {/* Confident GM expression */}
+        <circle cx="27" cy="28" r="1.7" fill="#0F172A" />
+        <circle cx="37" cy="28" r="1.7" fill="#0F172A" />
+        <path d="M28 34.5 Q32 37.5 36 34.5" stroke="#6B2F1B" strokeWidth="2" fill="none" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
   if (persona.id === 'arjun' || persona.id === 'coach') {
     const bg = persona.id === 'coach' ? '#D97706' : '#EA580C';
     return (
@@ -93,6 +124,7 @@ const OpponentAvatarIllustration: React.FC<{ persona: OpponentPersona }> = ({ pe
 export const OpponentDialogueCard: React.FC<OpponentDialogueCardProps> = ({
   persona,
   dialogueText,
+  dialogueLocked = false,
   opponentColor,
   clockMs,
   isTurn,
@@ -169,13 +201,36 @@ export const OpponentDialogueCard: React.FC<OpponentDialogueCardProps> = ({
             aria-hidden="true"
             className="absolute -left-1.5 top-2.5 md:top-1.5 w-2.5 h-2.5 rotate-45 bg-slate-100 dark:bg-[#2B2926] border-l border-b border-slate-200 dark:border-white/10"
           />
-          <p className="relative z-10 text-xs font-semibold text-slate-800 dark:text-[#F1EFEA] leading-snug line-clamp-2 md:line-clamp-1">
-            {isThinking ? (
-              <span className="text-[#5C8B2F] dark:text-[#9CE05A]">{dialogueText}</span>
-            ) : (
-              dialogueText
-            )}
-          </p>
+          {dialogueLocked ? (
+            <div
+              data-testid="dialogue-master-gate"
+              className="relative z-10 w-full flex items-center justify-between gap-2 min-w-0"
+            >
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300 truncate min-w-0">
+                <Lock className="w-3 h-3 shrink-0" />
+                <span className="truncate">
+                  {language === 'bn'
+                    ? 'লাইভ কথোপকথন মাস্টার প্ল্যানে আনলক হবে'
+                    : 'Live dialogue unlocks on Master plan'}
+                </span>
+              </span>
+              <Link
+                to="/premium"
+                data-testid="dialogue-upgrade-master-link"
+                className="shrink-0 px-2 py-0.5 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-[10px] leading-tight whitespace-nowrap transition-colors"
+              >
+                {language === 'bn' ? 'Master নিন' : 'Master'}
+              </Link>
+            </div>
+          ) : (
+            <p className="relative z-10 text-xs font-semibold text-slate-800 dark:text-[#F1EFEA] leading-snug line-clamp-2 md:line-clamp-1">
+              {isThinking ? (
+                <span className="text-[#5C8B2F] dark:text-[#9CE05A]">{dialogueText}</span>
+              ) : (
+                dialogueText
+              )}
+            </p>
+          )}
         </div>
       </div>
     </div>

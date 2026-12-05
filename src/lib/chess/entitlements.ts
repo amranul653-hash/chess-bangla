@@ -13,6 +13,16 @@ export interface EntitlementSnapshot {
   canRunGameReview: boolean;
   canAccessAllLessons: boolean;
   canSyncCloudHistory: boolean;
+  canUseChessCoach: boolean;
+  canUseInGameDialogue: boolean;
+}
+
+export function canPlanUseChessCoach(effectivePlan: PlanTier): boolean {
+  return PLANS[effectivePlan].limits.chessCoach;
+}
+
+export function canPlanUseInGameDialogue(effectivePlan: PlanTier): boolean {
+  return PLANS[effectivePlan].limits.inGameDialogue;
 }
 
 export function getEffectivePlan(plan: PlanTier, status: SubscriptionStatus): PlanTier {
@@ -51,6 +61,8 @@ export function getEntitlementSnapshot(
     canRunGameReview: reviewLimit === null ? true : reviewsUsed < reviewLimit,
     canAccessAllLessons: def.limits.allLessons,
     canSyncCloudHistory: def.limits.cloudHistory,
+    canUseChessCoach: def.limits.chessCoach,
+    canUseInGameDialogue: def.limits.inGameDialogue,
   };
 }
 

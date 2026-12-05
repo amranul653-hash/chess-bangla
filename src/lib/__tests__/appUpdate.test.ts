@@ -10,6 +10,7 @@ import {
   fetchLatestPublicApkRelease,
   getDirectLatestApkUrl,
   getReleasesPageUrl,
+  getRepositoryUrl,
   isUpdateDismissed,
   parseReleaseMetadata,
   selectApkAsset,
@@ -25,17 +26,28 @@ test('compareSemver compares multi-part version strings accurately', () => {
   assert.equal(compareSemver('1.1.0', '1.0.99'), 1);
 });
 
-test('parseReleaseMetadata extracts explicit JSON metadata comment and falls back cleanly', () => {
+test('parseReleaseMetadata extracts explicit JSON metadata comment, sha256, and falls back cleanly', () => {
+  const sampleSha = 'a'.repeat(64);
   const fromMeta = parseReleaseMetadata(
-    'নতুন ফিচার যোগ হয়েছে\n\n<!-- chessbangla-meta: {"versionCode": 114, "versionName": "1.0.14"} -->',
+    `নতুন ফিচার যোগ হয়েছে\n\n<!-- chessbangla-meta: {"versionCode": 114, "versionName": "1.0.14", "sha256": "${sampleSha.toUpperCase()}", "signedRelease": true} -->`,
     'v1.0.14'
   );
   assert.equal(fromMeta.versionCode, 114);
   assert.equal(fromMeta.versionName, '1.0.14');
+  assert.equal(fromMeta.sha256, sampleSha);
+  assert.equal(fromMeta.signedRelease, true);
+
+  const badSha = parseReleaseMetadata(
+    '<!-- chessbangla-meta: {"versionCode": 115, "versionName": "1.0.15", "sha256": "not-valid-hex"} -->',
+    'v1.0.15'
+  );
+  assert.equal(badSha.sha256, null);
+  assert.equal(badSha.signedRelease, null);
 
   const fallback = parseReleaseMetadata('Simple notes', 'v1.0.7');
   assert.equal(fallback.versionCode, 107);
   assert.equal(fallback.versionName, '1.0.7');
+  assert.equal(fallback.sha256, null);
 });
 
 test('extractReleaseNotes strips embedded metadata HTML comment cleanly', () => {
@@ -160,7 +172,12 @@ test('public APK URL helpers validate repo and asset filename', () => {
     getReleasesPageUrl('amranul653-hash/chess-bangla'),
     'https://github.com/amranul653-hash/chess-bangla/releases/latest'
   );
+  assert.equal(
+    getRepositoryUrl('amranul653-hash/chess-bangla'),
+    'https://github.com/amranul653-hash/chess-bangla'
+  );
   assert.equal(getDirectLatestApkUrl('bad repo/name!'), null);
+  assert.equal(getRepositoryUrl('bad repo/name!'), null);
   assert.equal(getDirectLatestApkUrl('amranul653-hash/chess-bangla', '../evil.exe'), null);
 });
 

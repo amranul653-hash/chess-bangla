@@ -15,6 +15,8 @@ export interface PlanDefinition {
     dailyReviews: number | null;
     allLessons: boolean;
     cloudHistory: boolean;
+    chessCoach: boolean;
+    inGameDialogue: boolean;
     studyPlan: boolean;
     repertoireTools: boolean;
   };
@@ -38,6 +40,8 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
       dailyReviews: 1,
       allLessons: false,
       cloudHistory: false,
+      chessCoach: false,
+      inGameDialogue: false,
       studyPlan: false,
       repertoireTools: false,
     },
@@ -60,8 +64,8 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
     tier: 'pro',
     nameBn: 'প্রো',
     nameEn: 'Pro',
-    taglineBn: 'নিয়মিত উন্নতি ও কৌশল চর্চার জন্য',
-    taglineEn: 'For consistent tactical improvement',
+    taglineBn: 'নিয়মিত উন্নতি ও দাবার কোচ সহায়তার জন্য',
+    taglineEn: 'For tactical improvement with Chess Coach Arif',
     monthlyPriceLabelBn: '৳১৯৯ / মাস',
     monthlyPriceLabelEn: '৳199 / month',
     yearlyPriceLabelBn: '৳১,৪৯০ / বছর',
@@ -71,10 +75,13 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
       dailyReviews: null,
       allLessons: true,
       cloudHistory: true,
+      chessCoach: true,
+      inGameDialogue: false,
       studyPlan: false,
       repertoireTools: false,
     },
     featuresBn: [
+      'দাবার কোচ আরিফ (চ্যাট, বোর্ড বিশ্লেষণ ও কৌশল)',
       'সীমাহীন পাজল অনুশীলন',
       'সম্পূর্ণ পাঠ লাইব্রেরি ও লার্নিং পাথ',
       'সীমাহীন স্ট্যান্ডার্ড গেম রিভিউ',
@@ -82,6 +89,7 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
       'বিজ্ঞাপনমুক্ত মনোযোগী পরিবেশ',
     ],
     featuresEn: [
+      'Interactive Chess Coach Arif (chat & live board insights)',
       'Unlimited tactical puzzles',
       'Full lesson library & learning paths',
       'Unlimited standard game reviews',
@@ -93,8 +101,8 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
     tier: 'master',
     nameBn: 'মাস্টার',
     nameEn: 'Master',
-    taglineBn: 'গভীর বিশ্লেষণ ও ব্যক্তিগত স্টাডি প্ল্যান',
-    taglineEn: 'Deep statistics and structured study tools',
+    taglineBn: 'লাইভ গেম কথোপকথন, দাবার কোচ ও গভীর বিশ্লেষণ',
+    taglineEn: 'Live match dialogue, Chess Coach & deep analytics',
     monthlyPriceLabelBn: '৳৩৯৯ / মাস',
     monthlyPriceLabelEn: '৳399 / month',
     yearlyPriceLabelBn: '৳২,৯৯০ / বছর',
@@ -104,21 +112,23 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
       dailyReviews: null,
       allLessons: true,
       cloudHistory: true,
+      chessCoach: true,
+      inGameDialogue: true,
       studyPlan: true,
       repertoireTools: true,
     },
     featuresBn: [
-      'প্রো প্ল্যানের সব সুবিধা',
-      'উন্নত খেলার পরিসংখ্যান',
+      'প্রো প্ল্যানের সব সুবিধা ও দাবার কোচ আরিফ',
+      'ম্যাচ চলাকালীন লাইভ কথোপকথন ও ধারাভাষ্য',
+      'উন্নত খেলার পরিসংখ্যান ও ওপেনিং টুলস',
       'ব্যক্তিগত অনুশীলন পরিকল্পনা',
-      'ওপেনিং রেপার্টরি সহায়ক টুলস',
       'ভবিষ্যতের নতুন ফিচারে অগ্রাধিকার',
     ],
     featuresEn: [
-      'Everything in Pro',
-      'Advanced game statistics',
+      'Everything in Pro including Chess Coach Arif',
+      'Live in-game opponent dialogue & move commentary',
+      'Advanced game statistics & opening repertoire tools',
       'Personalised study plan',
-      'Opening repertoire tools',
       'Priority access to upcoming tools',
     ],
   },

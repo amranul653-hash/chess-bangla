@@ -53,7 +53,10 @@ import {
   mapCustomClockToNearestServerId,
   type CustomClockSpec,
 } from '../lib/chess/customTimeControl';
-import { getEntitlementSnapshot } from '../lib/chess/entitlements';
+import {
+  canPlanUseInGameDialogue,
+  getEntitlementSnapshot,
+} from '../lib/chess/entitlements';
 import { getLocalDateKey } from '../lib/chess/puzzles';
 import {
   buildPgnFromMoves,
@@ -2014,6 +2017,7 @@ export const PlayPage: React.FC = () => {
             <OpponentDialogueCard
               persona={opponentPersona}
               dialogueText={opponentDialogueText}
+              dialogueLocked={!canPlanUseInGameDialogue(effectivePlan) && !hintText}
               opponentColor={topColor}
               clockMs={
                 activeTab === 'online' && onlineGame && liveOnlineClocks

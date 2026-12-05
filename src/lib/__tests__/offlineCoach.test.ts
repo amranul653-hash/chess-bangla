@@ -89,9 +89,23 @@ test('detectCoachIntent and Q&A cover all 4 quick chips + bilingual keywords off
   assert.equal(detectCoachIntent('When is castling illegal?'), 'castling');
   assert.equal(detectCoachIntent('ক্যাসলিং কখন করা যায় না?'), 'castling');
   assert.equal(detectCoachIntent('Explain fork and pin tactics'), 'tactics');
-  assert.equal(detectCoachIntent('hello coach'), 'general');
+  assert.equal(detectCoachIntent('hello coach'), 'greeting');
+  assert.equal(detectCoachIntent('hi'), 'greeting');
+  assert.equal(detectCoachIntent('হাই কোচ! কেমন আছেন?'), 'greeting');
+  assert.equal(detectCoachIntent('Tell me about the Sicilian defense'), 'openings_named');
+  assert.equal(detectCoachIntent('দাবার গুটির পয়েন্ট কত?'), 'piece_values');
+  assert.equal(detectCoachIntent('What is en passant and stalemate?'), 'rules_special');
+  assert.equal(detectCoachIntent('Tell me about Bangladesh grandmasters'), 'grandmasters_history');
 
   const fen = new Chess().fen();
+  const hiReplyEn = answerCoachQuestion('hi', { fen, movesCount: 0 }, 'en');
+  assert.ok(hiReplyEn.includes('Hello'));
+  const hiReplyBn = answerCoachQuestion('hi', { fen, movesCount: 0 }, 'bn');
+  assert.ok(hiReplyBn.includes('হ্যালো'));
+
+  const gmReplyBn = answerCoachQuestion('বাংলাদেশের গ্র্যান্ডমাস্টার কে?', { fen, movesCount: 0 }, 'bn');
+  assert.ok(gmReplyBn.includes('নিয়াজ মোর্শেদ'));
+
   for (const chip of QUICK_COACH_PROMPTS) {
     const bn = answerCoachQuestion(chip.labelBn, { fen, movesCount: 0 }, 'bn');
     const en = answerCoachQuestion(chip.labelEn, { fen, movesCount: 0 }, 'en');

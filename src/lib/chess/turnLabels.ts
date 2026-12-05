@@ -21,6 +21,9 @@ export function formatBoardLevelLabel(
     if (difficulty === 'hard') {
       return language === 'bn' ? 'উন্নত স্তর' : 'ADVANCED LEVEL';
     }
+    if (difficulty === 'expert') {
+      return language === 'bn' ? 'গ্র্যান্ডমাস্টার স্তর' : 'GRANDMASTER LEVEL';
+    }
   }
   return language === 'bn' ? 'শিক্ষানবিস স্তর' : 'BEGINNER LEVEL';
 }

@@ -118,18 +118,24 @@ jobs:
           COMMIT_MSG="$(git log -1 --pretty=%s)"
           if [ -f ChessBangla-release.apk ]; then
             APK_FILE="ChessBangla-release.apk"
+            IS_SIGNED_RELEASE="true"
             SIGN_NOTE="Signed Release APK (supports direct in-place Android update)."
           else
             APK_FILE="ChessBangla-debug.apk"
+            IS_SIGNED_RELEASE="false"
             SIGN_NOTE="Debug APK (add keystore GitHub Secrets to publish signed release updates)."
           fi
+
+          APK_SHA256="$(sha256sum "$APK_FILE" | awk '{print $1}')"
 
           cat > release_notes.md <<EOF
           নতুন আপডেট (${TAG_NAME}): ${COMMIT_MSG}
 
           ${SIGN_NOTE}
+          Package ID: \`com.chessbangla.app\`
+          SHA-256: \`${APK_SHA256}\`
 
-          <!-- chessbangla-meta: {"versionCode": ${VERSION_CODE}, "versionName": "${VERSION_NAME}"} -->
+          <!-- chessbangla-meta: {"versionCode": ${VERSION_CODE}, "versionName": "${VERSION_NAME}", "sha256": "${APK_SHA256}", "signedRelease": ${IS_SIGNED_RELEASE}} -->
           EOF
 
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then

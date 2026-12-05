@@ -214,6 +214,20 @@ export const PremiumPage: React.FC = () => {
       master: true,
     },
     {
+      labelBn: 'কথোপকথনশীল দাবার কোচ আরিফ',
+      labelEn: 'Interactive Chess Coach Arif',
+      free: false,
+      pro: true,
+      master: true,
+    },
+    {
+      labelBn: 'ম্যাচ চলাকালীন লাইভ কথোপকথন',
+      labelEn: 'Live In-Game Opponent Dialogue',
+      free: false,
+      pro: false,
+      master: true,
+    },
+    {
       labelBn: 'ক্লাউড গেম সংরক্ষণ',
       labelEn: 'Cloud Game History Sync',
       free: false,

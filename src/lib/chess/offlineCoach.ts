@@ -63,7 +63,7 @@ export interface OfflineCoachContext {
 }
 
 export interface QuickCoachPrompt {
-  id: 'best_move' | 'threats' | 'position' | 'tip';
+  id: 'best_move' | 'threats' | 'position' | 'tip' | 'greeting' | 'openings_named';
   labelBn: string;
   labelEn: string;
 }
@@ -88,6 +88,16 @@ export const QUICK_COACH_PROMPTS: QuickCoachPrompt[] = [
     id: 'tip',
     labelBn: 'আমাকে একটি টিপস দিন',
     labelEn: 'Give me a chess tip',
+  },
+  {
+    id: 'greeting',
+    labelBn: 'হাই কোচ! কেমন আছেন?',
+    labelEn: 'Hi Coach! How are you?',
+  },
+  {
+    id: 'openings_named',
+    labelBn: 'সেরা ওপেনিং ও ট্যাকটিকস বলুন',
+    labelEn: 'Tell me top chess openings',
   },
 ];
 
@@ -478,6 +488,14 @@ export type CoachQuestionIntent =
   | 'threats'
   | 'position'
   | 'tip'
+  | 'greeting'
+  | 'thanks_farewell'
+  | 'who_are_you'
+  | 'piece_values'
+  | 'rules_special'
+  | 'openings_named'
+  | 'grandmasters_history'
+  | 'rating_study'
   | 'check'
   | 'castling'
   | 'opening'
@@ -485,10 +503,18 @@ export type CoachQuestionIntent =
   | 'tactics'
   | 'general';
 
+function pickVariantIndex(rawText: string, movesCount: number, mod: number): number {
+  let sum = movesCount;
+  for (let i = 0; i < rawText.length; i++) {
+    sum += rawText.charCodeAt(i);
+  }
+  return Math.abs(sum) % Math.max(1, mod);
+}
+
 export function detectCoachIntent(rawText: string): CoachQuestionIntent {
   const q = rawText.trim().toLowerCase();
 
-  // Exact quick-tap matches first
+  // Exact quick-tap & live-move queries first
   if (
     q.includes('কোন চাল') ||
     q.includes('সেরা চাল') ||
@@ -519,11 +545,59 @@ export function detectCoachIntent(rawText: string): CoachQuestionIntent {
     return 'threats';
   }
 
+  // Conversational greetings (e.g. "hi", "hello", "salam", "হাই কোচ! কেমন আছেন?")
+  if (
+    /\b(hi+|hey+|hello+|hlw|helo|yo|salam|assalamu\s*alaikum|salam\s*alaikum|namaskar|adab|kemon\s*ach[eo]|kmn\s*ach[eo]|ki\s*khobor|ki\s*obostha|good\s*(morning|afternoon|evening|day)|how\s*are\s*you)\b/i.test(
+      q
+    ) ||
+    q.includes('হাই') ||
+    q.includes('হ্যালো') ||
+    q.includes('হেলো') ||
+    q.includes('সালাম') ||
+    q.includes('আসসালামু') ||
+    q.includes('কেমন আছ') ||
+    q.includes('কী খবর') ||
+    q.includes('কি খবর') ||
+    q.includes('কি অবস্থা') ||
+    q.includes('শুভ সকাল') ||
+    q.includes('শুভ সন্ধ্যা')
+  ) {
+    return 'greeting';
+  }
+
+  if (
+    /\b(thanks?|thank\s*you|thx|tnx|dhonnobad|bye|goodbye|see\s*you|nice|awesome|great\s*help|shabash)\b/i.test(
+      q
+    ) ||
+    q.includes('ধন্যবাদ') ||
+    q.includes('থ্যাংকস') ||
+    q.includes('আল্লাহ হাফেজ') ||
+    q.includes('বিদায়') ||
+    q.includes('দারুণ') ||
+    q.includes('অসাধারণ') ||
+    q.includes('সাবাশ')
+  ) {
+    return 'thanks_farewell';
+  }
+
+  if (
+    /\b(who\s*are\s*you|your\s*name|about\s*you|tumi\s*ke|apni\s*ke|k\s*tumi|tomar\s*nam)\b/i.test(
+      q
+    ) ||
+    q.includes('তুমি কে') ||
+    q.includes('আপনি কে') ||
+    q.includes('তোমার নাম') ||
+    q.includes('আপনার নাম') ||
+    q.includes('পরিচয়')
+  ) {
+    return 'who_are_you';
+  }
+
   if (
     q.includes('পজিশন') ||
     q.includes('অবস্থান') ||
     q.includes('ম্যাটেরিয়াল') ||
-    q.includes('কেমন') ||
+    (q.includes('কেমন') && !q.includes('আছ')) ||
     q.includes('position') ||
     q.includes('eval') ||
     q.includes('material') ||
@@ -536,20 +610,118 @@ export function detectCoachIntent(rawText: string): CoachQuestionIntent {
     return 'position';
   }
 
-  if (
-    q.includes('টিপস') ||
-    q.includes('পরামর্শ') ||
-    q.includes('কৌশল') ||
-    q.includes('tip') ||
-    q.includes('advice') ||
-    q.includes('plan') ||
-    q.includes('strategy')
-  ) {
-    return 'tip';
-  }
-
   if (q.includes('ক্যাসল') || q.includes('castle') || q.includes('castling')) {
     return 'castling';
+  }
+
+  if (
+    q.includes('sicilian') ||
+    q.includes('সিসিলিয়ান') ||
+    q.includes('italian') ||
+    q.includes('ইতালিয়ান') ||
+    q.includes('ruy lopez') ||
+    q.includes('spanish') ||
+    q.includes('রুই লোপেজ') ||
+    q.includes('french') ||
+    q.includes('ফ্রেঞ্চ') ||
+    q.includes('caro-kann') ||
+    q.includes('caro kann') ||
+    q.includes('ক্যারো') ||
+    q.includes('queen\'s gambit') ||
+    q.includes('queens gambit') ||
+    q.includes('কুইনস গ্যাম্বিট') ||
+    q.includes('london') ||
+    q.includes('লন্ডন') ||
+    q.includes('king\'s indian') ||
+    q.includes('kings indian') ||
+    q.includes('gambit') ||
+    q.includes('গ্যাম্বিট') ||
+    q.includes('সেরা ওপেনিং') ||
+    q.includes('top chess openings')
+  ) {
+    return 'openings_named';
+  }
+
+  if (
+    q.includes('en passant') ||
+    q.includes('অঁ পাসাঁ') ||
+    q.includes('এন পাস') ||
+    q.includes('stalemate') ||
+    q.includes('স্টেলমেট') ||
+    q.includes('অচল') ||
+    q.includes('threefold') ||
+    q.includes('50 move') ||
+    q.includes('50-move') ||
+    q.includes('দাবার নিয়ম') ||
+    q.includes('নিয়ম') ||
+    /\brules?\b/i.test(q) ||
+    q.includes('ড্র হয়') ||
+    q.includes('how to draw')
+  ) {
+    return 'rules_special';
+  }
+
+  if (
+    q.includes('grandmaster') ||
+    q.includes('গ্র্যান্ডমাস্টার') ||
+    /\bgm\b/i.test(q) ||
+    q.includes('magnus') ||
+    q.includes('carlsen') ||
+    q.includes('ম্যাগনাস') ||
+    q.includes('কার্লসেন') ||
+    q.includes('kasparov') ||
+    q.includes('কাসপারভ') ||
+    q.includes('fischer') ||
+    q.includes('ফিশার') ||
+    q.includes('anand') ||
+    q.includes('আনন্দ') ||
+    q.includes('gukesh') ||
+    q.includes('গুকেশ') ||
+    q.includes('niaz') ||
+    q.includes('নিয়াজ') ||
+    q.includes('ziaur') ||
+    q.includes('জিয়াউর') ||
+    q.includes('bangladesh') ||
+    q.includes('বাংলাদেশ') ||
+    q.includes('history') ||
+    q.includes('ইতিহাস') ||
+    q.includes('চতুরঙ্গ')
+  ) {
+    return 'grandmasters_history';
+  }
+
+  if (
+    q.includes('পয়েন্ট') ||
+    q.includes('মান') ||
+    /\b(point|points|value|worth)\b/i.test(q) ||
+    q.includes('গুটির') ||
+    q.includes('বোড়ে') ||
+    q.includes('পায়াদা') ||
+    q.includes('ঘোড়া') ||
+    q.includes('হাতি') ||
+    q.includes('গজ') ||
+    q.includes('নৌকা') ||
+    q.includes('মন্ত্রী') ||
+    q.includes('রানী') ||
+    /\b(pawn|knight|bishop|rook|queen|pieces)\b/i.test(q)
+  ) {
+    return 'piece_values';
+  }
+
+  if (
+    q.includes('rating') ||
+    q.includes('elo') ||
+    q.includes('রেটিং') ||
+    q.includes('improve') ||
+    q.includes('উন্নতি') ||
+    q.includes('শিখব') ||
+    q.includes('ভালো খেলব') ||
+    q.includes('কীভাবে জিতব') ||
+    q.includes('blunder') ||
+    q.includes('ব্লান্ডার') ||
+    q.includes('how to win')
+  ) {
+    return 'rating_study';
   }
 
   if (q.includes('কিস্তি') || q.includes('মাত') || q.includes('চেক') || q.includes('check')) {
@@ -567,13 +739,29 @@ export function detectCoachIntent(rawText: string): CoachQuestionIntent {
   if (
     q.includes('ফর্ক') ||
     q.includes('পিন') ||
+    q.includes('স্কিউয়ার') ||
     q.includes('ট্যাকটিক') ||
     q.includes('fork') ||
     q.includes('pin') ||
     q.includes('skewer') ||
+    q.includes('discovered') ||
+    q.includes('sacrifice') ||
+    q.includes('back rank') ||
     q.includes('tactic')
   ) {
     return 'tactics';
+  }
+
+  if (
+    q.includes('টিপস') ||
+    q.includes('পরামর্শ') ||
+    q.includes('কৌশল') ||
+    q.includes('tip') ||
+    q.includes('advice') ||
+    q.includes('plan') ||
+    q.includes('strategy')
+  ) {
+    return 'tip';
   }
 
   // Single word "move" or "চাল"
@@ -799,6 +987,121 @@ function formatContextualTipReply(
     : `💡 **Middlegame Tip:** After every opponent move ask, "What does this threaten?" Place Rooks on open files and scan for forks and pins.`;
 }
 
+function formatGreetingReply(
+  rawText: string,
+  analysis: OfflinePositionAnalysis,
+  context: OfflineCoachContext,
+  language: Language
+): string {
+  const q = rawText.toLowerCase();
+  const isSalam = q.includes('salam') || q.includes('সালাম') || q.includes('আসসালামু');
+  const v = pickVariantIndex(rawText, analysis.movesCount, 3);
+
+  if (language === 'bn') {
+    const opener = isSalam
+      ? 'ওয়ালাইকুমুস সালাম! হ্যালো!'
+      : v === 0
+      ? 'হ্যালো! আমি দারুণ আছি—আশা করি আপনিও ভালো আছেন!'
+      : v === 1
+      ? 'হ্যালো বন্ধু! দাবার আড্ডায় স্বাগতম!'
+      : 'হ্যালো! আপনার দাবার কোচ আরিফ কথা বলছি।';
+    const boardNote = context.isLiveBoard
+      ? `আপনার লাইভ বোর্ডে এখন **${analysis.movesCount}তম** চাল চলছে (${
+          analysis.turn === 'w' ? 'সাদার' : 'কালোর'
+        } পালা)।`
+      : 'আজকের অনুশীলন শুরু করতে আমি একদম প্রস্তুত!';
+    return `${opener}\n* ${boardNote}\n* আমাকে যেকোনো বিষয়ে জিজ্ঞেস করতে পারেন—যেমন: **সেরা চাল**, **সিসিলিয়ান/ইতালিয়ান ওপেনিং**, **গুটির পয়েন্ট**, **ফর্ক ও পিন ট্যাকটিকস**, অথবা **বাংলাদেশের গ্র্যান্ডমাস্টারদের গল্প**!`;
+  }
+
+  const openerEn =
+    v === 0
+      ? "Hello! Great to see you at the board—how's your chess session going?"
+      : v === 1
+      ? "Hello there! Coach Arif here, ready to talk chess anytime."
+      : 'Hello! Welcome back to the board—ready to sharpen your game today?';
+  const boardNoteEn = context.isLiveBoard
+    ? `Your live match is at **ply ${analysis.movesCount}** (${analysis.turn === 'w' ? 'White' : 'Black'} to move).`
+    : 'Ask me anything about chess—zero internet or API limits needed!';
+  return `${openerEn}\n* ${boardNoteEn}\n* Try asking about **best move**, **piece values**, **Sicilian or Italian opening**, **En Passant**, **tactics**, or **famous Grandmasters**!`;
+}
+
+function formatNamedOpeningReply(
+  rawText: string,
+  analysis: OfflinePositionAnalysis,
+  language: Language
+): string {
+  const q = rawText.toLowerCase();
+
+  if (q.includes('sicilian') || q.includes('সিসিলিয়ান')) {
+    return language === 'bn'
+      ? `⚔️ **সিসিলিয়ান ডিফেন্স (` + '`1. e4 c5`' + `):**\n* কালোর সবচেয়ে আক্রমণাত্মক ও জনপ্রিয় জবাব! c5 চালে অপ্রতিসম লড়াই তৈরি হয়।\n* মূল আইডিয়া: d4 ঘর নিয়ন্ত্রণ, c-ফাইলে নৌকার চাপ এবং ড্রাগন বা নাজডর্ফ (Najdorf) সেটআপ।\n* সতর্কতা: রাজার নিরাপত্তা ঠিক রাখতে দ্রুত ডেভেলপমেন্ট জরুরি।`
+      : `⚔️ **Sicilian Defense (` + '`1. e4 c5`' + `):**\n* Black's sharpest reply to 1.e4, creating an asymmetrical battle for winning chances.\n* Core plan: Fight for d4, pressure the half-open c-file, and counterattack on the queenside.\n* Famous lines: Najdorf, Dragon, and Classical variations.`;
+  }
+
+  if (q.includes('italian') || q.includes('ইতালিয়ান')) {
+    return language === 'bn'
+      ? `🏛️ **ইতালিয়ান গেম (` + '`1. e4 e5 2. Nf3 Nc6 3. Bc4`' + `):**\n* নতুন ও ক্লাব খেলোয়াড়দের জন্য সেরা ওপেনিং!\n* সাদার গজ সরাসরি দুর্বল **f7** ঘরের দিকে লক্ষ্য রাখে।\n* পরবর্তী লক্ষ্য: ` + '`c3 + d4`' + ` দিয়ে কেন্দ্র দখল বা ` + '`d3`' + ` খেলে নিরাপদ ক্যাসলিং (Giuoco Piano)।`
+      : `🏛️ **Italian Game (` + '`1. e4 e5 2. Nf3 Nc6 3. Bc4`' + `):**\n* One of the cleanest openings for learning classical chess.\n* The Bishop targets Black's weak **f7** square while preparing quick kingside castling.\n* Key ideas: ` + '`c3 + d4`' + ` center break or steady Giuoco Pianissimo (` + '`d3`' + `).`;
+  }
+
+  if (q.includes('queen') || q.includes('কুইনস গ্যাম্বিট') || q.includes('gambit') || q.includes('গ্যাম্বিট')) {
+    return language === 'bn'
+      ? `👑 **কুইনস গ্যাম্বিট (` + '`1. d4 d5 2. c4`' + `):**\n* গ্র্যান্ডমাস্টার পর্যায়ে সবচেয়ে নির্ভরযোগ্য ওপেনিংয়ের একটি।\n* সাদা c4-এ একটি পায়াদা অফার করে যাতে কালোর d5 কেন্দ্র সরে যায়—এটি আসলে প্রকৃত ত্যাগ নয়, কারণ পায়াদা সহজেই ফেরত পাওয়া যায়!\n* এরপর ` + '`Nc3, Nf3, Bg5`' + ` দিয়ে দাপুটে কেন্দ্র গড়ুন।`
+      : `👑 **Queen's Gambit (` + '`1. d4 d5 2. c4`' + `):**\n* White challenges Black's d5 center pawn immediately.\n* It's not a true sacrifice—if Black takes ` + '`2...dxc4`' + `, White easily recovers the pawn with strong center control (` + '`e3/e4`' + `).\n* World Champions from Capablanca to Magnus Carlsen swear by it.`;
+  }
+
+  if (q.includes('london') || q.includes('লন্ডন')) {
+    return language === 'bn'
+      ? `🛡️ **লন্ডন সিস্টেম (` + '`1. d4 ... 2. Bf4`' + `):**\n* অত্যন্ত মজবুত ও সহজে শেখার মতো একটি সিস্টেম ওপেনিং।\n* সাদা ` + '`d4, Bf4, e3, Nf3, c3`' + ` দিয়ে একটি পাথরের মতো পিরামিড স্ট্রাকচার তৈরি করে।`
+      : `🛡️ **London System (` + '`1. d4 ... 2. Bf4`' + `):**\n* A rock-solid, low-theory system where White develops ` + '`Bf4, e3, Nf3, c3, Bd3`' + `.\n* Great for avoiding early opening traps while keeping a safe King.`;
+  }
+
+  if (q.includes('french') || q.includes('ফ্রেঞ্চ') || q.includes('caro') || q.includes('ক্যারো')) {
+    return language === 'bn'
+      ? `🧱 **ফ্রেঞ্চ (` + '`1. e4 e6`' + `) ও ক্যারো-কান (` + '`1. e4 c6`' + `) ডিফেন্স:**\n* উভয়েরই মূল লক্ষ্য ` + '`2...d5`' + ` দিয়ে সাদার ` + '`e4`' + ` কেন্দ্রকে পাল্টা চ্যালেঞ্জ করা।\n* ক্যারো-কান-এ কালোর হালকা রঙের গজ (c8) বাইরে বের হওয়ার জায়গা পায়, যা এটিকে দারুণ নির্ভরযোগ্য করে তোলে।`
+      : `🧱 **French (` + '`1. e4 e6`' + `) & Caro-Kann (` + '`1. e4 c6`' + `) Defenses:**\n* Both prepare a solid ` + '`...d5`' + ` counterstrike in the center against ` + '`1.e4`' + `.\n* In the Caro-Kann, Black keeps the light-squared Bishop active outside the pawn chain.`;
+  }
+
+  return language === 'bn'
+    ? `📖 **দাবার জনপ্রিয় ওপেনিংসমূহ:**\n* **সাদার জন্য:** ইতালিয়ান গেম (` + '`1. e4 e5 2. Nf3 Nc6 3. Bc4`' + `), কুইনস গ্যাম্বিট (` + '`1. d4 d5 2. c4`' + `), লন্ডন সিস্টেম (` + '`1. d4 + Bf4`' + `)।\n* **কালোর জন্য:** সিসিলিয়ান ডিফেন্স (` + '`1. e4 c5`' + `) আক্রমণাত্মক খেলার জন্য, এবং ক্যারো-কান (` + '`1. e4 c6`' + `) মজবুত রক্ষণ গড়তে।\n* ${analysis.bestMove ? `আপনার বর্তমান বোর্ডে ভালো চাল: **${analysis.bestMove.san}**।` : 'কোন ওপেনিংটি বিস্তারিত জানতে চান? নাম বলুন!'}`
+    : `📖 **Top Chess Openings to Know:**\n* **For White:** Italian Game (` + '`1. e4 e5 2. Nf3 Nc6 3. Bc4`' + `), Queen's Gambit (` + '`1. d4 d5 2. c4`' + `), London System (` + '`1. d4 + Bf4`' + `).\n* **For Black:** Sicilian Defense (` + '`1. e4 c5`' + `) for sharp counterplay, or Caro-Kann (` + '`1. e4 c6`' + `) for rock-solid structure.\n* Ask me by name (e.g., "Tell me about Sicilian") to dive deeper!`;
+}
+
+function formatPieceValuesReply(rawText: string, language: Language): string {
+  const q = rawText.toLowerCase();
+  if (language === 'bn') {
+    const focusNote = q.includes('ঘোড়া') || q.includes('knight')
+      ? '\n* **বিশেষ টিপস (ঘোড়া):** একমাত্র গুটি যেটি অন্য গুটির ওপর দিয়ে লাফিয়ে চলতে পারে—কেন্দ্রের আউটপোস্টে এটি ভয়ংকর!'
+      : q.includes('হাতি') || q.includes('গজ') || q.includes('bishop')
+      ? '\n* **বিশেষ টিপস (গজ/হাতি):** একজোড়া গজ (Bishop Pair) খোলা বোর্ডে ভীষণ শক্তিশালী!'
+      : '';
+    return `♟️ **দাবার গুটির মান (পয়েন্ট) ও ভূমিকা:**\n* **পায়াদা/বোড়ে (Pawn):** ১ পয়েন্ট — ছোট মনে হলেও শেষ সারিতে গেলে **মন্ত্রী** হতে পারে!\n* **ঘোড়া (Knight):** ৩ পয়েন্ট — 'L' আকারে চলে এবং গুটির ওপর দিয়ে লাফায়; ফর্কের ওস্তাদ।\n* **গজ/হাতি (Bishop):** ৩ পয়েন্ট — কোনাকুনি লম্বা রেখায় চলে; খোলা বোর্ডে খুব কার্যকর।\n* **নৌকা (Rook):** ৫ পয়েন্ট — সোজা সারি ও ফাইলে চলে; খোলা ফাইলে রাখলে শক্তি বাড়ে।\n* **মন্ত্রী (Queen):** ৯ পয়েন্ট — সবচেয়ে শক্তিশালী আক্রমণাত্মক গুটি; তবে শুরুতে একা বের করবেন না!\n* **রাজা (King):** অমূল্য — রাজা আটকা পড়লে খেলাই শেষ (Checkmate)।${focusNote}`;
+  }
+
+  return `♟️ **Chess Piece Values & Roles:**\n* **Pawn:** 1 point — forms your structure and can promote to a Queen!\n* **Knight:** 3 points — moves in an L-shape and jumps over pieces; great at forks.\n* **Bishop:** 3 points — controls long diagonals; a Bishop pair shines in open positions.\n* **Rook:** 5 points — dominates open files and the 7th rank.\n* **Queen:** 9 points — your strongest attacker, though keep her safe in the opening.\n* **King:** Priceless — keep him castled early, then activate him in the endgame!`;
+}
+
+function formatSpecialRulesReply(language: Language): string {
+  if (language === 'bn') {
+    return `⚖️ **দাবার বিশেষ ও গুরুত্বপূর্ণ নিয়মাবলি:**\n* **অঁ পাসাঁ (En Passant):** প্রতিপক্ষের পায়াদা ২ ঘর সামনে এসে আপনার পায়াদার ঠিক পাশে বসলে, ঠিক পরের চালেই কোনাকুনি কেটে পেছনের ঘরে যেতে পারেন।\n* **স্টেলমেট (Stalemate):** কোনো খেলোয়াড়ের রাজা কিস্তিতে না থাকলেও যদি তার আর কোনো বৈধ চাল না থাকে, তবে খেলা **ড্র** হয়!\n* **প্রোমোশন (Promotion):** পায়াদা শেষ সারিতে পৌঁছালে মন্ত্রী, নৌকা, গজ বা ঘোড়ায় রূপান্তরিত হয়।\n* **অন্যান্য ড্র নিয়ম:** একই পজিশন ৩ বার পুনরাবৃত্তি (Threefold Repetition) বা ৫০ চাল পর্যন্ত কোনো পায়াদা/গুটি না কাটলে খেলা ড্র হতে পারে।`;
+  }
+  return `⚖️ **Essential Special Chess Rules:**\n* **En Passant:** When an enemy pawn advances two squares beside your pawn on the 5th/4th rank, you may capture it diagonally *on the very next move only*.\n* **Stalemate (Draw):** If a player is NOT in check yet has zero legal moves, the game immediately ends in a draw!\n* **Pawn Promotion:** Reaching the 8th/1st rank transforms a pawn into a Queen, Rook, Bishop, or Knight.\n* **Draw Rules:** Threefold repetition, 50-move rule without pawn moves/captures, or insufficient mating material.`;
+}
+
+function formatGrandmastersReply(language: Language): string {
+  if (language === 'bn') {
+    return `🏆 **দাবার ইতিহাস ও কিংবদন্তি গ্র্যান্ডমাস্টারগণ:**\n* **বাংলাদেশের গর্ব:** ১৯৮৭ সালে **নিয়াজ মোর্শেদ** দক্ষিণ এশিয়ার প্রথম গ্র্যান্ডমাস্টার হন! এছাড়া প্রয়াত জিএম **জিয়াউর রহমান**, **রিফাত বিন সাত্তার**, **আব্দুল্লাহ আল রাকিব** ও **এনামুল হোসেন রাজীব** দেশের দাবার পথপ্রদর্শক।\n* **বিশ্বচ্যাম্পিয়ন:** আধুনিক যুগে **ম্যাগনাস কার্লসেন**, **গ্যারি কাসপারভ**, **ববি ফিশার**, **বিশ্বনাথন আনন্দ** এবং বর্তমান সর্বকনিষ্ঠ বিশ্বচ্যাম্পিয়ন **ডি. গুকেশ** সবার অনুপ্রেরণা।\n* **আদি ইতিহাস:** প্রাচীন ভারতবর্ষের **চতুরঙ্গ** থেকেই আজকের আধুনিক দাবার জন্ম।`;
+  }
+  return `🏆 **Chess Legends & Bangladesh History:**\n* **Pride of Bangladesh:** In 1987, **GM Niaz Murshed** became South Asia's very first Grandmaster! Legends like **GM Ziaur Rahman**, **Reefat Bin-Sattar**, **Abdullah Al Rakib**, and **Enamul Hossain Razib** built Bangladesh's proud chess legacy.\n* **World Icons:** **Magnus Carlsen**, **Garry Kasparov**, **Bobby Fischer**, **Viswanathan Anand**, and youngest World Champion **D. Gukesh** shaped modern chess.\n* **Roots:** Chess evolved from ancient South Asian **Chaturanga** over 1,400 years ago.`;
+}
+
+function formatRatingStudyReply(language: Language): string {
+  if (language === 'bn') {
+    return `📈 **দাবায় দ্রুত উন্নতি ও রেটিং বাড়ানোর রুটিন:**\n* **১. ব্লান্ডার-চেক অভ্যাস:** প্রতি চাল দেওয়ার আগে ২ সেকেন্ড ভাবুন—*"আমি কি কোনো অরক্ষিত গুটি দিচ্ছি?"* এবং *"প্রতিপক্ষ কি কিস্তি বা ফর্ক দিতে পারে?"*\n* **২. প্রতিদিন ৫-১০টি পাজল:** ফর্ক, পিন ও ব্যাক-র‍্যাংক মেট চোখে বসিয়ে নিতে পাজল দারুণ কার্যকর।\n* **৩. হারা ম্যাচ রিভিউ:** ১০ মিনিটের র‍্যাপিড ম্যাচ খেলে গেম রিভিউতে নিজের বড় ভুলগুলো দেখুন।\n* প্রো ও মাস্টারের সীমাহীন পাজল এবং পূর্ণ পাঠ্যক্রম নিয়মিত অনুশীলনে দারুণ সাহায্য করবে!`;
+  }
+  return `📈 **How to Improve & Gain Chess Rating Faster:**\n* **1. 2-Second Blunder Check:** Before every move ask: *"Does this leave a piece undefended?"* and *"What checks/captures does my opponent have?"*\n* **2. Daily Tactics:** Solving 5–10 puzzles daily trains pattern recognition for forks, pins, and mates.\n* **3. Play Longer Time Controls:** Play 10+0 or 15+10 games instead of rushing blitz, and always review your losses afterwards.`;
+}
+
 export function answerCoachQuestion(
   question: string,
   context: OfflineCoachContext = {},
@@ -817,11 +1120,39 @@ export function answerCoachQuestion(
     case 'threats':
       return formatThreatsReply(analysis, context, language);
 
+    case 'greeting':
+      return formatGreetingReply(question, analysis, context, language);
+
+    case 'thanks_farewell':
+      return language === 'bn'
+        ? `অসংখ্য ধন্যবাদ! দারুণ খেলেছেন। মনে রাখবেন—প্রতিটি ম্যাচ, এমনকি পরাজয়ও আপনাকে আরও ভালো দাবাড়ু করে তোলে। যখনই সাহায্য লাগবে কোচ আরিফকে ডাকবেন!`
+        : `You're very welcome! Keep enjoying every game—every match sharpens your intuition. Call Coach Arif anytime you want to talk chess!`;
+
+    case 'who_are_you':
+      return language === 'bn'
+        ? `আমি **কোচ আরিফ**—আপনার অফলাইন বাংলা দাবার মেন্টর! আমি আপনার লাইভ বোর্ড বিশ্লেষণ করতে পারি, সেরা চাল ও বিপদের সংকেত দিতে পারি, এবং ওপেনিং, এন্ডগেম, ট্যাকটিকস ও গ্র্যান্ডমাস্টারদের গল্প নিয়েও আড্ডা দিতে পারি।`
+        : `I'm **Coach Arif**, your offline chess mentor! I can analyze your live board, spot hanging pieces, suggest strong moves, and chat about openings, tactics, special rules, and Grandmaster history.`;
+
     case 'position':
       return formatPositionReply(analysis, language);
 
     case 'tip':
       return formatContextualTipReply(analysis, context, language);
+
+    case 'openings_named':
+      return formatNamedOpeningReply(question, analysis, language);
+
+    case 'piece_values':
+      return formatPieceValuesReply(question, language);
+
+    case 'rules_special':
+      return formatSpecialRulesReply(language);
+
+    case 'grandmasters_history':
+      return formatGrandmastersReply(language);
+
+    case 'rating_study':
+      return formatRatingStudyReply(language);
 
     case 'castling':
       return language === 'bn'
@@ -844,34 +1175,34 @@ export function answerCoachQuestion(
 
     case 'endgame':
       return language === 'bn'
-        ? `🏁 **এন্ডগেম গাইড:** খেলার শেষ ধাপে রাজাকে বোর্ডের কেন্দ্রের দিকে আনুন, প্রতিপক্ষের বিচ্ছিন্ন বোড়ে ধরুন এবং আপনার বোড়েকে শেষ সারিতে পৌঁছে মন্ত্রী বানান।`
+        ? `🏁 **এন্ডগেম গাইড:** খেলার শেষ ধাপে রাজাকে বোর্ডের কেন্দ্রের দিকে আনুন, প্রতিপক্ষের বিচ্ছিন্ন বোড়ে ধরুন এবং আপনার বোড়েকে শেষ সারিতে পৌঁছে মন্ত্রী বানান। (অপোজিশন ও মুক্ত পায়াদা এখানে ম্যাচ জেতায়!)`
         : `🏁 **Endgame Guide:** Bring your King toward the center as an active piece, target weak pawns, and escort your passed pawn to promotion.`;
 
     case 'tactics':
       return language === 'bn'
-        ? `⚡ **দাবার ২টি সেরা ট্যাকটিক:**\n* **ফর্ক (Fork):** একটি গুটি (বিশেষ করে ঘোড়া বা বোড়ে) দিয়ে একসাথে প্রতিপক্ষের ২টি দামি গুটিকে আক্রমণ করা।\n* **পিন (Pin):** কোনো গুটিকে আক্রমণ করে আটকে দেওয়া, যাতে সেটি সরালে পেছনের রাজা বা মন্ত্রী বিপদে পড়ে।`
-        : `⚡ **Two Essential Chess Tactics:**\n* **Fork:** Attacking two enemy pieces at the exact same time with one piece (Knights are famous for this!).\n* **Pin:** Attacking an enemy piece that cannot safely move because a higher-value piece (or King) sits behind it.`;
+        ? `⚡ **দাবার ৪টি সেরা ট্যাকটিক:**\n* **ফর্ক (Fork):** একটি গুটি (বিশেষ করে ঘোড়া বা বোড়ে) দিয়ে একসাথে ২টি দামি গুটিকে আক্রমণ।\n* **পিন (Pin):** সামনে থাকা গুটিকে আটকে দেওয়া যাতে সরালে পেছনের রাজা বা মন্ত্রী কাটা যায়।\n* **স্কিউয়ার (Skewer):** দামি গুটিতে আক্রমণ করে সরালে পেছনের গুটি কেটে নেওয়া।\n* **ব্যাক-র‍্যাংক মেট:** শেষ সারিতে পায়াদার দেয়ালে আটকে থাকা রাজাকে নৌকা/মন্ত্রী দিয়ে কিস্তিমাত!`
+        : `⚡ **Four Essential Chess Tactics:**\n* **Fork:** Attacking two enemy pieces simultaneously with one piece.\n* **Pin:** Trapping a piece in front of a higher-value piece or the King.\n* **Skewer:** Attacking a high-value piece that must move, exposing a piece behind it.\n* **Discovered Attack & Back-Rank Mate:** Moving one piece to unleash an attacker behind it!`;
 
     case 'general':
     default: {
       const topMoveLineBn = analysis.bestMove
-        ? `সেরা প্রস্তাবিত চাল: **${analysis.bestMove.san}** (${analysis.bestMove.from} → ${analysis.bestMove.to})।`
+        ? `বর্তমান বোর্ডে ভালো চাল: **${analysis.bestMove.san}** (${analysis.bestMove.from} → ${analysis.bestMove.to})।`
         : '';
       const topMoveLineEn = analysis.bestMove
-        ? `Suggested move: **${analysis.bestMove.san}** (${analysis.bestMove.from} → ${analysis.bestMove.to}).`
+        ? `Top board idea: **${analysis.bestMove.san}** (${analysis.bestMove.from} → ${analysis.bestMove.to}).`
         : '';
       if (language === 'bn') {
-        return `আমি **কোচ আরিফ**—আপনার অফলাইন দাবার কোচ! ${
+        return `হ্যালো! আমি **কোচ আরিফ**—আপনার ব্যক্তিগত বাংলা দাবার কোচ। ${
           context.isLiveBoard
-            ? 'আমি সরাসরি আপনার বর্তমান বোর্ডটি দেখছি।'
-            : 'স্ট্যান্ডার্ড বোর্ডের ওপর ভিত্তি করে পরামর্শ দিচ্ছি।'
-        }\n* ${formatPositionReply(analysis, 'bn').split('\n')[1]}\n* ${topMoveLineBn}\nউপরের বাটনে ট্যাপ করে চাল, বিপদ বা টিপস জানতে পারেন!`;
+            ? 'আমি সরাসরি আপনার লাইভ বোর্ডটি বিশ্লেষণ করছি।'
+            : 'দাবার যেকোনো বিষয় নিয়ে আমার সাথে কথা বলতে পারেন।'
+        }\n* ${formatPositionReply(analysis, 'bn').split('\n')[1]}\n* ${topMoveLineBn}\nচাইলে আমাকে **ওপেনিং (যেমন সিসিলিয়ান)**, **গুটির পয়েন্ট**, **ট্যাকটিকস**, বা **বাংলাদেশের দাবা** সম্পর্কেও প্রশ্ন করতে পারেন!`;
       }
-      return `I'm **Coach Arif**—your free offline chess coach! ${
+      return `Hello! I'm **Coach Arif**, your chess mentor. ${
         context.isLiveBoard
-          ? 'I am analyzing your live board right now.'
-          : 'Analyzing the standard board position.'
-      }\n* ${formatPositionReply(analysis, 'en').split('\n')[1]}\n* ${topMoveLineEn}\nTap any quick prompt above for instant moves, threat alerts, or tips!`;
+          ? 'I am watching your live board right now.'
+          : 'You can chat with me about any aspect of chess.'
+      }\n* ${formatPositionReply(analysis, 'en').split('\n')[1]}\n* ${topMoveLineEn}\nAsk me about **openings (like Sicilian or Italian)**, **piece values**, **special rules**, **tactics**, or **Grandmaster history**!`;
     }
   }
 }

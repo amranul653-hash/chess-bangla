@@ -6,6 +6,7 @@ import {
   getAppVersionSnapshot,
   getDirectLatestApkUrl,
   getReleasesPageUrl,
+  getRepositoryUrl,
   type AppUpdateInfo,
 } from '../lib/appUpdate';
 
@@ -15,10 +16,13 @@ export interface PublicApkState {
   release: AppUpdateInfo | null;
   downloadUrl: string;
   releasesPageUrl: string;
+  repoUrl: string;
   versionLabel: string | null;
   sizeLabel: string | null;
   assetName: string;
   notes: string;
+  sha256: string | null;
+  signedRelease: boolean | null;
 }
 
 export function usePublicApkRelease(): PublicApkState {
@@ -31,6 +35,9 @@ export function usePublicApkRelease(): PublicApkState {
   const fallbackReleasesUrl =
     getReleasesPageUrl(snap.githubRepo) ??
     'https://github.com/amranul653-hash/chess-bangla/releases/latest';
+  const repoUrl =
+    getRepositoryUrl(snap.githubRepo) ??
+    'https://github.com/amranul653-hash/chess-bangla';
 
   const [loading, setLoading] = useState(true);
   const [release, setRelease] = useState<AppUpdateInfo | null>(null);
@@ -55,9 +62,12 @@ export function usePublicApkRelease(): PublicApkState {
     release,
     downloadUrl: release?.downloadUrl ?? fallbackUrl,
     releasesPageUrl: release?.releaseUrl ?? fallbackReleasesUrl,
+    repoUrl,
     versionLabel: release?.versionName ? `v${release.versionName}` : null,
     sizeLabel: formatApkSizeMb(release?.assetSizeBytes),
     assetName: release?.assetName ?? 'ChessBangla-release.apk',
     notes: release?.notes ?? '',
+    sha256: release?.sha256 ?? null,
+    signedRelease: release?.signedRelease ?? null,
   };
 }

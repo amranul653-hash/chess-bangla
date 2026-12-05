@@ -233,11 +233,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     cloudActive && cloudSubscription && (cloudSubscription.plan === 'pro' || cloudSubscription.plan === 'master')
       ? cloudSubscription.plan
       : user.plan;
+  const isGuestPreviewActive =
+    user.isGuest && Boolean(settings.devPreviewPlan) && settings.devPreviewPlan !== 'free';
+
   const resolvedUser: CurrentUser =
     !user.isGuest && effectiveUserPlan !== user.plan
       ? {
           ...user,
           plan: effectiveUserPlan,
+          subscriptionStatus: 'active',
+        }
+      : isGuestPreviewActive
+      ? {
+          ...user,
+          plan: settings.devPreviewPlan!,
           subscriptionStatus: 'active',
         }
       : user;

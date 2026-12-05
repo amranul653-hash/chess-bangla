@@ -25,6 +25,8 @@ export interface AppUpdateInfo {
   assetSizeBytes: number | null;
   notes: string;
   publishedAt: string | null;
+  sha256?: string | null;
+  signedRelease?: boolean | null;
 }
 
 export interface AppVersionSnapshot {
@@ -87,6 +89,12 @@ export function getReleasesPageUrl(repo: string = getAppVersionSnapshot().github
   return sanitizeHttpsUrl(`https://github.com/${cleanRepo}/releases/latest`);
 }
 
+export function getRepositoryUrl(repo: string = getAppVersionSnapshot().githubRepo): string | null {
+  const cleanRepo = repo.trim();
+  if (!isValidGithubRepo(cleanRepo)) return null;
+  return sanitizeHttpsUrl(`https://github.com/${cleanRepo}`);
+}
+
 export function normalizeVersionParts(version: string): number[] {
   const cleaned = version.trim().replace(/^v/i, '').split('-')[0] ?? '';
   if (!cleaned) return [0];
@@ -109,10 +117,17 @@ export function compareSemver(a: string, b: string): number {
   return 0;
 }
 
+const SHA256_REGEX = /^[a-f0-9]{64}$/i;
+
 export function parseReleaseMetadata(
   body?: string | null,
   tagName?: string | null
-): { versionCode: number | null; versionName: string | null } {
+): {
+  versionCode: number | null;
+  versionName: string | null;
+  sha256: string | null;
+  signedRelease: boolean | null;
+} {
   if (typeof body === 'string') {
     const match = body.match(META_REGEX);
     if (match?.[1]) {
@@ -120,6 +135,8 @@ export function parseReleaseMetadata(
         const parsed = JSON.parse(match[1]) as {
           versionCode?: unknown;
           versionName?: unknown;
+          sha256?: unknown;
+          signedRelease?: unknown;
         };
         const code =
           typeof parsed.versionCode === 'number' && Number.isFinite(parsed.versionCode)
@@ -131,9 +148,17 @@ export function parseReleaseMetadata(
           typeof parsed.versionName === 'string' && parsed.versionName.trim()
             ? parsed.versionName.trim().replace(/^v/i, '')
             : null;
+        const sha256 =
+          typeof parsed.sha256 === 'string' && SHA256_REGEX.test(parsed.sha256.trim())
+            ? parsed.sha256.trim().toLowerCase()
+            : null;
+        const signedRelease =
+          typeof parsed.signedRelease === 'boolean' ? parsed.signedRelease : null;
         return {
           versionCode: Number.isFinite(code) && code > 0 ? code : null,
           versionName: name,
+          sha256,
+          signedRelease,
         };
       } catch {
         // fallback to tag parsing below
@@ -147,12 +172,16 @@ export function parseReleaseMetadata(
     return {
       versionCode: 100 + parts[2],
       versionName: cleanTag || null,
+      sha256: null,
+      signedRelease: null,
     };
   }
 
   return {
     versionCode: null,
     versionName: cleanTag || null,
+    sha256: null,
+    signedRelease: null,
   };
 }
 
@@ -234,6 +263,8 @@ export function evaluateUpdateRelease(
     assetSizeBytes: typeof asset.size === 'number' && asset.size > 0 ? asset.size : null,
     notes: extractReleaseNotes(release.body),
     publishedAt: typeof release.published_at === 'string' ? release.published_at : null,
+    sha256: meta.sha256,
+    signedRelease: meta.signedRelease,
   };
 }
 
@@ -378,6 +409,8 @@ export function buildPublicApkReleaseInfo(
       asset && typeof asset.size === 'number' && asset.size > 0 ? asset.size : null,
     notes: extractReleaseNotes(release.body),
     publishedAt: typeof release.published_at === 'string' ? release.published_at : null,
+    sha256: meta.sha256,
+    signedRelease: meta.signedRelease,
   };
 }
 

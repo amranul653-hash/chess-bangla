@@ -16,10 +16,18 @@ import { resolveGreetingName } from '../lib/auth/userProfileHelpers';
 import { UserAvatar } from '../components/ui/GoogleBrandIcon';
 import { PublicApkDownloadSection } from '../components/ui/PublicApkDownloadSection';
 import { usePublicApkRelease } from '../hooks/usePublicApkRelease';
+import {
+  detectNativeCapacitorPlatform,
+  resolveMobileBottomLayout,
+} from '../lib/layout/mobileLayoutHelpers';
 
 export const DashboardPage: React.FC = () => {
   const { t, language, progress, user } = useApp();
   const apk = usePublicApkRelease();
+  const mobileLayout = resolveMobileBottomLayout({
+    isNativePlatform: detectNativeCapacitorPlatform(),
+    hasFloatingPlayCta: true,
+  });
 
   const dailyGoalTarget = 15;
   const dailyDone = Math.min(dailyGoalTarget, progress.dailyPracticeMinutes);
@@ -238,12 +246,12 @@ export const DashboardPage: React.FC = () => {
         </section>
       </div>
 
-      {/* Mobile Inline Primary Play CTA (no fixed overlay, clean thumb reach) */}
-      <div className="lg:hidden pt-1">
+      {/* Fixed Mobile Primary Play CTA right above bottom navigation bar */}
+      <div className={mobileLayout.playCtaContainerClass}>
         <Link
           to="/play"
           data-testid="home-mobile-play-cta"
-          className="w-full min-h-[52px] px-6 py-3 rounded-xl bg-[#81B64C] hover:bg-[#8EC457] active:translate-y-[2px] border-b-[4px] border-[#4E7827] text-white font-extrabold text-base tracking-wide shadow-lg flex items-center justify-center gap-2 transition-all"
+          className="pointer-events-auto w-full min-h-[50px] px-6 py-2.5 rounded-xl bg-[#81B64C] hover:bg-[#8EC457] active:translate-y-[2px] border-b-[4px] border-[#4E7827] text-slate-950 font-extrabold text-base tracking-wide shadow-[0_8px_22px_rgba(0,0,0,0.38)] flex items-center justify-center gap-2 transition-all"
         >
           <Gamepad2 className="w-5 h-5 shrink-0" />
           <span>{language === 'bn' ? 'খেলা শুরু করুন' : 'Play'}</span>

@@ -208,3 +208,76 @@ export function buildOfflineModeBreakdown(
     };
   });
 }
+
+export interface MasterDeepStats {
+  totalMatches: number;
+  whiteMatches: number;
+  whiteWins: number;
+  whiteWinRate: number;
+  blackMatches: number;
+  blackWins: number;
+  blackWinRate: number;
+  averageMoves: number;
+  checkmateWins: number;
+  resignationWins: number;
+  drawsCount: number;
+}
+
+export function computeMasterDeepStats(matches: GameSummary[]): MasterDeepStats {
+  let whiteMatches = 0;
+  let whiteWins = 0;
+  let blackMatches = 0;
+  let blackWins = 0;
+  let totalMoves = 0;
+  let checkmateWins = 0;
+  let resignationWins = 0;
+  let drawsCount = 0;
+
+  for (const m of matches) {
+    totalMoves += m.moves?.length ?? 0;
+
+    // Infer whether player was Black (e.g. vs Computer when whiteName starts with Computer/GM/Maya/Zach/Arjun/Coach)
+    const whiteLower = (m.whiteName || '').toLowerCase();
+    const playedAsBlack =
+      whiteLower.includes('computer') ||
+      whiteLower.includes('coach') ||
+      whiteLower.includes('vikram') ||
+      whiteLower.includes('arjun') ||
+      whiteLower.includes('maya') ||
+      whiteLower.includes('zach');
+
+    const playerColor = playedAsBlack ? 'b' : 'w';
+    const playerWon =
+      (playerColor === 'w' && m.result === '1-0') ||
+      (playerColor === 'b' && m.result === '0-1');
+
+    if (playerColor === 'w') {
+      whiteMatches += 1;
+      if (playerWon) whiteWins += 1;
+    } else {
+      blackMatches += 1;
+      if (playerWon) blackWins += 1;
+    }
+
+    if (m.result === '1/2-1/2') {
+      drawsCount += 1;
+    } else if (playerWon) {
+      if (m.reason === 'checkmate') checkmateWins += 1;
+      else if (m.reason === 'resignation') resignationWins += 1;
+    }
+  }
+
+  return {
+    totalMatches: matches.length,
+    whiteMatches,
+    whiteWins,
+    whiteWinRate: whiteMatches > 0 ? Math.round((whiteWins / whiteMatches) * 100) : 0,
+    blackMatches,
+    blackWins,
+    blackWinRate: blackMatches > 0 ? Math.round((blackWins / blackMatches) * 100) : 0,
+    averageMoves: matches.length > 0 ? Math.round(totalMoves / matches.length) : 0,
+    checkmateWins,
+    resignationWins,
+    drawsCount,
+  };
+}
