@@ -72,6 +72,7 @@ jobs:
           if [ -n "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" ]; then
             printf '%s' "$ANDROID_GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 --decode > android/app/google-services.json
             echo "Decoded google-services.json into android/app/google-services.json"
+            node scripts/verify-android-firebase-config.mjs
           fi
           npx cap sync android
 

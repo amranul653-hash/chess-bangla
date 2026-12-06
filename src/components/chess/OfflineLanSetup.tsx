@@ -184,7 +184,7 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
   onSwitchToLocalPassAndPlay,
   onLeave,
 }) => {
-  const { language, t, user, signInWithGoogle, authBusy } = useApp();
+  const { language, t, user, signInWithGoogle, authBusy, authError } = useApp();
   const btSupported = isNativeAndroidBluetoothSupported();
   const baseId = useId();
   const displayNameId = `${baseId}-display-name`;
@@ -484,6 +484,11 @@ export const OfflineLanSetup: React.FC<OfflineLanSetupProps> = ({
               </button>
             )}
           </div>
+          {authError && (
+            <p role="alert" className="text-xs text-rose-400 font-semibold">
+              {authError}
+            </p>
+          )}
         </div>
       )}
 

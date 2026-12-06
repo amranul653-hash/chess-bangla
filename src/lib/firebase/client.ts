@@ -19,7 +19,10 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { app, analytics, firebaseConfig } from '../firebase';
-import { sanitizeAvatarUrl } from '../auth/userProfileHelpers';
+import {
+  sanitizeAvatarUrl,
+  shouldFallbackToLegacyGoogleSignIn,
+} from '../auth/userProfileHelpers';
 
 export { app, analytics };
 export const auth = getAuth(app);
@@ -98,12 +101,27 @@ if (typeof window !== 'undefined') {
 
 export async function signInWithGooglePopup(): Promise<User> {
   if (Capacitor.isNativePlatform()) {
-    const nativeResult = await FirebaseAuthentication.signInWithGoogle({
-      skipNativeAuth: true,
-    });
-    const idToken = nativeResult.credential?.idToken;
-    if (!idToken) {
-      throw new Error('missing_id_token');
+    let idToken: string | undefined;
+    try {
+      const nativeResult = await FirebaseAuthentication.signInWithGoogle({
+        skipNativeAuth: true,
+      });
+      idToken = nativeResult.credential?.idToken;
+      if (!idToken) {
+        throw new Error('missing_id_token');
+      }
+    } catch (credentialMgrErr: unknown) {
+      if (!shouldFallbackToLegacyGoogleSignIn(credentialMgrErr)) {
+        throw credentialMgrErr;
+      }
+      const fallbackResult = await FirebaseAuthentication.signInWithGoogle({
+        skipNativeAuth: true,
+        useCredentialManager: false,
+      });
+      idToken = fallbackResult.credential?.idToken;
+      if (!idToken) {
+        throw new Error('missing_id_token');
+      }
     }
     const credential = GoogleAuthProvider.credential(idToken);
     const userCredential = await signInWithCredential(auth, credential);

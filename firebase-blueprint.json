@@ -601,7 +601,17 @@
           "enum": ["monthly", "yearly"]
         },
         "amountBdt": {
-          "type": "integer"
+          "type": "integer",
+          "description": "Exact BDT total (149, 299, 1490, 2990, or 20/50 with FRIENDCHESS monthly coupon)"
+        },
+        "originalAmountBdt": {
+          "type": "integer",
+          "description": "Original undiscounted BDT price before any coupon"
+        },
+        "couponUsed": {
+          "type": "string",
+          "enum": ["", "FRIENDCHESS"],
+          "description": "Normalized coupon code applied to this request or empty string"
         },
         "method": {
           "type": "string",
@@ -657,6 +667,8 @@
         "planTier",
         "interval",
         "amountBdt",
+        "originalAmountBdt",
+        "couponUsed",
         "method",
         "merchantNumber",
         "senderNumber",
@@ -683,7 +695,15 @@
           "type": "string",
           "enum": ["free", "pro", "master"]
         },
+        "planType": {
+          "type": "string",
+          "enum": ["free", "pro", "master"]
+        },
         "interval": {
+          "type": "string",
+          "enum": ["monthly", "yearly"]
+        },
+        "billingCycle": {
           "type": "string",
           "enum": ["monthly", "yearly"]
         },
@@ -706,8 +726,20 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "couponUsed": {
+          "type": "string",
+          "enum": ["", "FRIENDCHESS"]
+        },
+        "redeemedCoupons": {
+          "type": "array",
+          "description": "Bounded list of one-time coupon codes already redeemed by this account"
+        },
         "expiresAtMs": {
           "type": "integer"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
         },
         "createdAt": {
           "type": "string",
@@ -721,12 +753,17 @@
       "required": [
         "uid",
         "plan",
+        "planType",
         "interval",
+        "billingCycle",
         "status",
         "method",
         "lastTrxId",
         "activatedBy",
+        "couponUsed",
+        "redeemedCoupons",
         "expiresAtMs",
+        "expiresAt",
         "createdAt",
         "updatedAt"
       ]

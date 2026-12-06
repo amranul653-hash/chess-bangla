@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
 import type { AppSettings, Language, PlanTier, PlayerColor, PlayerProgressState } from '../../types/chess';
 import {
   DEFAULT_SETTINGS,
@@ -48,6 +49,7 @@ interface AppContextValue {
   authError: string | null;
   clearAuthError: () => void;
   effectivePlan: PlanTier;
+  subscription: UserSubscriptionDoc | null;
   immersivePlayActive: boolean;
   setImmersivePlayActive: (active: boolean) => void;
   liveBoardContext: LiveBoardCoachContext | null;
@@ -207,6 +209,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       settings.theme === 'dark' || (settings.theme === 'system' && prefersDark);
     root.classList.toggle('dark', isDark);
     root.lang = settings.language;
+
+    if (Capacitor.isNativePlatform()) {
+      void SystemBars.setStyle({
+        style: isDark ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
+      }).catch(() => {});
+    }
   }, [settings]);
 
   useEffect(() => {
@@ -229,19 +237,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const cloudActive = isSubscriptionCurrentlyActive(cloudSubscription);
+  const cloudPlan = cloudSubscription ? (cloudSubscription.plan ?? cloudSubscription.planType) : undefined;
   const effectiveUserPlan: PlanTier =
-    cloudActive && cloudSubscription && (cloudSubscription.plan === 'pro' || cloudSubscription.plan === 'master')
-      ? cloudSubscription.plan
+    cloudActive && (cloudPlan === 'pro' || cloudPlan === 'master')
+      ? cloudPlan
+      : cloudSubscription
+      ? 'free'
       : user.plan;
   const isGuestPreviewActive =
     user.isGuest && Boolean(settings.devPreviewPlan) && settings.devPreviewPlan !== 'free';
 
   const resolvedUser: CurrentUser =
-    !user.isGuest && effectiveUserPlan !== user.plan
+    !user.isGuest && (effectiveUserPlan !== user.plan || (cloudActive && user.subscriptionStatus !== 'active'))
       ? {
           ...user,
           plan: effectiveUserPlan,
-          subscriptionStatus: 'active',
+          subscriptionStatus: cloudActive ? 'active' : 'free',
         }
       : isGuestPreviewActive
       ? {
@@ -275,6 +286,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         authError,
         clearAuthError: () => setAuthError(null),
         effectivePlan,
+        subscription: cloudSubscription,
         immersivePlayActive,
         setImmersivePlayActive,
         liveBoardContext,

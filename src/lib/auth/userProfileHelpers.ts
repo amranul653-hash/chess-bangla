@@ -102,6 +102,42 @@ export interface GoogleSignInErrorClassification {
   message: string | null;
 }
 
+export function isGoogleSignInCancellation(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code ?? '')
+      : '';
+  const rawMessage =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err
+      ? String((err as { message?: unknown }).message ?? '')
+      : String(err ?? '');
+
+  const combined = `${code} ${rawMessage}`.toLowerCase();
+
+  return (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request' ||
+    code === '16' ||
+    code === '12501' ||
+    code === 'CANCELED' ||
+    combined.includes('getcredentialcancellationexception') ||
+    combined.includes('sign in was canceled') ||
+    combined.includes('sign in was cancelled') ||
+    combined.includes('user canceled') ||
+    combined.includes('user cancelled')
+  );
+}
+
+/**
+ * Determines whether native Android Credential Manager failure should fall back
+ * to the classic Google Sign-In account picker (useCredentialManager: false).
+ */
+export function shouldFallbackToLegacyGoogleSignIn(err: unknown): boolean {
+  return !isGoogleSignInCancellation(err);
+}
+
 /**
  * Classifies Firebase web popup and Capacitor native Android Google Sign-In errors
  * into user-friendly Bengali/English feedback.
@@ -123,18 +159,7 @@ export function classifyGoogleSignInError(
 
   const combined = `${code} ${rawMessage}`.toLowerCase();
 
-  if (
-    code === 'auth/popup-closed-by-user' ||
-    code === 'auth/cancelled-popup-request' ||
-    code === '16' ||
-    code === '12501' ||
-    code === 'CANCELED' ||
-    combined.includes('getcredentialcancellationexception') ||
-    combined.includes('sign in was canceled') ||
-    combined.includes('sign in was cancelled') ||
-    combined.includes('user canceled') ||
-    combined.includes('user cancelled')
-  ) {
+  if (isGoogleSignInCancellation(err)) {
     return { cancelled: true, message: null };
   }
 
@@ -148,6 +173,16 @@ export function classifyGoogleSignInError(
     };
   }
 
+  if (code === 'auth/operation-not-supported-in-this-environment') {
+    return {
+      cancelled: false,
+      message:
+        language === 'bn'
+          ? 'এই ব্রাউজারে Google সাইন ইন সমর্থিত নয়। অনুগ্রহ করে Chrome/Safari বা Android অ্যাপে খুলুন।'
+          : 'Google Sign-In is not supported in this in-app browser. Please open in Chrome/Safari or the Android app.',
+    };
+  }
+
   if (code === 'auth/unauthorized-domain') {
     return {
       cancelled: false,
@@ -158,6 +193,8 @@ export function classifyGoogleSignInError(
     };
   }
 
+  const detail = code || rawMessage.trim().slice(0, 80);
+
   if (
     combined.includes('will_be_overridden') ||
     combined.includes('default_web_client_id') ||
@@ -166,18 +203,18 @@ export function classifyGoogleSignInError(
     combined.includes('10:') ||
     code === '10' ||
     combined.includes('no credentials available') ||
+    combined.includes('nocredentialexception') ||
     combined.includes('missing_id_token')
   ) {
     return {
       cancelled: false,
       message:
         language === 'bn'
-          ? 'অ্যাপের নেটিভ Google Sign-In সেটআপ (google-services.json ও SHA-1) সম্পন্ন নেই বা ফোনে Google অ্যাকাউন্ট পাওয়া যায়নি।'
-          : 'Native Android Google Sign-In setup (google-services.json & SHA-1) is incomplete or no Google account was found.',
+          ? `অ্যাপের নেটিভ Google Sign-In সেটআপ (google-services.json ও SHA-1) সম্পন্ন নেই বা ফোনে Google অ্যাকাউন্ট পাওয়া যায়নি${detail ? ` (${detail})` : ''}।`
+          : `Native Android Google Sign-In setup (google-services.json & SHA-1) is incomplete or no Google account was found${detail ? ` (${detail})` : ''}.`,
     };
   }
 
-  const detail = code || rawMessage.trim().slice(0, 80);
   return {
     cancelled: false,
     message:

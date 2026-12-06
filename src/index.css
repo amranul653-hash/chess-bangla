@@ -5,6 +5,10 @@
   :root {
     --font-sans: "Plus Jakarta Sans", "Noto Sans Bengali", system-ui, -apple-system, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    --cb-safe-top: max(var(--safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+    --cb-safe-bottom: max(var(--safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
+    --cb-safe-left: max(var(--safe-area-inset-left, 0px), env(safe-area-inset-left, 0px));
+    --cb-safe-right: max(var(--safe-area-inset-right, 0px), env(safe-area-inset-right, 0px));
   }
 
   html {
@@ -306,7 +310,7 @@
   }
 
   .cb-active-stage-column {
-    width: min(72dvh, calc(100dvh - 226px), 608px, 100%);
+    width: min(72dvh, calc(100dvh - 226px - var(--cb-safe-top) - var(--cb-safe-bottom)), 608px, 100%);
     max-width: 100%;
     height: auto;
     max-height: 100%;
@@ -320,7 +324,7 @@
   }
 
   .cb-puzzle-stage-column {
-    width: min(72dvh, calc(100dvh - 242px), 600px, 100%);
+    width: min(72dvh, calc(100dvh - 242px - var(--cb-safe-top) - var(--cb-safe-bottom)), 600px, 100%);
     max-width: 100%;
     height: auto;
     max-height: 100%;
@@ -329,7 +333,7 @@
   }
 
   .cb-lesson-stage-column {
-    width: min(72dvh, calc(100dvh - 252px), 580px, 100%);
+    width: min(72dvh, calc(100dvh - 252px - var(--cb-safe-top) - var(--cb-safe-bottom)), 580px, 100%);
     max-width: 100%;
     height: auto;
     max-height: 100%;

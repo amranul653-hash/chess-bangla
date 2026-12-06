@@ -456,7 +456,18 @@ export const ResetPasswordPage: React.FC = () => {
 };
 
 export const AccountPage: React.FC = () => {
-  const { language, user, refreshSessionUser, signInWithGoogle, signOutUser, authBusy, t } = useApp();
+  const {
+    language,
+    user,
+    subscription,
+    refreshSessionUser,
+    signInWithGoogle,
+    signOutUser,
+    authBusy,
+    authError,
+    clearAuthError,
+    t,
+  } = useApp();
   const navigate = useNavigate();
 
   const [displayName, setDisplayName] = useState(user.displayName);
@@ -508,6 +519,22 @@ export const AccountPage: React.FC = () => {
               {language === 'bn' ? 'সাইনআপ' : 'Sign Up'}
             </Link>
           </div>
+          {authError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-400 font-medium flex items-center justify-between gap-2 text-left"
+            >
+              <span>{authError}</span>
+              <button
+                type="button"
+                onClick={clearAuthError}
+                className="text-rose-300 hover:text-white font-bold shrink-0 px-1"
+                aria-label="Dismiss error"
+              >
+                ×
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -752,6 +779,18 @@ export const AccountPage: React.FC = () => {
             {language === 'bn'
               ? `বর্তমান প্ল্যান: ${user.plan.toUpperCase()} (${user.subscriptionStatus})`
               : `Current plan: ${user.plan.toUpperCase()} (${user.subscriptionStatus})`}
+            {subscription?.expiresAtMs ? (
+              <span className="ml-1.5 tabular-nums">
+                ·{' '}
+                {user.subscriptionStatus === 'active'
+                  ? language === 'bn'
+                    ? `মেয়াদ: ${new Date(subscription.expiresAtMs).toLocaleDateString('bn-BD')}`
+                    : `Expires: ${new Date(subscription.expiresAtMs).toLocaleDateString('en-US')}`
+                  : language === 'bn'
+                  ? 'মেয়াদ শেষ — ফ্রি প্ল্যানে ফিরে এসেছে'
+                  : 'Expired — reverted to Free'}
+              </span>
+            ) : null}
           </p>
           {portalMessage && <p className="text-xs text-amber-500 mt-1">{portalMessage}</p>}
         </div>

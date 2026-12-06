@@ -66,8 +66,8 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
     nameEn: 'Pro',
     taglineBn: 'নিয়মিত উন্নতি ও দাবার কোচ সহায়তার জন্য',
     taglineEn: 'For tactical improvement with Chess Coach Arif',
-    monthlyPriceLabelBn: '৳১৯৯ / মাস',
-    monthlyPriceLabelEn: '৳199 / month',
+    monthlyPriceLabelBn: '৳১৪৯ / মাস',
+    monthlyPriceLabelEn: '৳149 / month',
     yearlyPriceLabelBn: '৳১,৪৯০ / বছর',
     yearlyPriceLabelEn: '৳1,490 / year',
     limits: {
@@ -103,8 +103,8 @@ export const PLANS: Record<PlanTier, PlanDefinition> = {
     nameEn: 'Master',
     taglineBn: 'লাইভ গেম কথোপকথন, দাবার কোচ ও গভীর বিশ্লেষণ',
     taglineEn: 'Live match dialogue, Chess Coach & deep analytics',
-    monthlyPriceLabelBn: '৳৩৯৯ / মাস',
-    monthlyPriceLabelEn: '৳399 / month',
+    monthlyPriceLabelBn: '৳২৯৯ / মাস',
+    monthlyPriceLabelEn: '৳299 / month',
     yearlyPriceLabelBn: '৳২,৯৯০ / বছর',
     yearlyPriceLabelEn: '৳2,990 / year',
     limits: {

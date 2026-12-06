@@ -29,7 +29,10 @@ import { AppUpdateBanner } from './AppUpdateBanner';
 import { ChessCoachChat } from '../chat/ChessCoachChat';
 import {
   detectNativeCapacitorPlatform,
+  resolveAppShellRootClass,
+  resolveImmersiveMainHeightClass,
   resolveMobileBottomLayout,
+  resolveMobileTopHeaderClass,
 } from '../../lib/layout/mobileLayoutHelpers';
 
 interface AppShellProps {
@@ -104,7 +107,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   };
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900 dark:bg-[#080E1A] dark:text-slate-100">
+    <div className={resolveAppShellRootClass(isImmersiveGame)}>
       {/* Desktop Left Sidebar */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-[#0B1220] z-30">
         <div className="flex items-center gap-3 px-5 py-5 border-b border-slate-200 dark:border-slate-800/80">
@@ -277,13 +280,9 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
       </aside>
 
       {/* Main Content Area */}
-      <div className="flex-1 flex flex-col lg:pl-64 min-w-0">
+      <div className="flex-1 flex flex-col lg:pl-64 min-w-0 min-h-0">
         {/* Top Header */}
-        <header
-          className={`sticky top-0 z-20 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 border-b border-slate-200 dark:border-slate-800/80 bg-white/95 dark:bg-[#080E1A]/95 backdrop-blur-sm ${
-            isImmersiveGame ? 'h-14 md:h-10' : 'h-14 lg:h-16'
-          }`}
-        >
+        <header className={resolveMobileTopHeaderClass(isImmersiveGame)}>
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
@@ -399,7 +398,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
         <main
           className={
             isImmersiveGame
-              ? 'flex-1 w-full max-w-[1380px] mx-auto px-2.5 sm:px-5 py-2 md:py-1 h-[calc(100dvh-3.5rem)] md:h-[calc(100dvh-2.5rem)] overflow-hidden flex flex-col'
+              ? resolveImmersiveMainHeightClass()
               : 'flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 py-5 pb-6 lg:pb-8'
           }
         >
@@ -514,7 +513,7 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             if (e.target === e.currentTarget) setMobileDrawerOpen(false);
           }}
         >
-          <div className="w-72 bg-white dark:bg-[#0B1220] h-full p-5 flex flex-col border-r border-slate-200 dark:border-slate-800">
+          <div className="w-72 bg-white dark:bg-[#0B1220] h-full px-5 pt-[calc(1.25rem+var(--cb-safe-top))] pb-[calc(1.25rem+var(--cb-safe-bottom))] flex flex-col border-r border-slate-200 dark:border-slate-800">
             <div className="flex items-center justify-between pb-4 border-b border-slate-200 dark:border-slate-800">
               <div className="flex items-center gap-2.5">
                 <BrandMark size={32} />

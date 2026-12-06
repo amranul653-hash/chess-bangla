@@ -341,6 +341,11 @@ export const AdminPage: React.FC = () => {
                       <span className="tabular-nums text-emerald-500">
                         {formatBdtDigits(req.amountBdt, language)}
                       </span>
+                      {req.couponUsed ? (
+                        <span className="ml-2 inline-block px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-500 text-[11px] font-bold">
+                          Coupon: {req.couponUsed}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 font-mono tabular-nums mt-0.5">
                       {req.method === 'bkash' ? 'bKash' : 'Nagad'} · Sender: {req.senderNumber} · TrxID: {req.trxId}

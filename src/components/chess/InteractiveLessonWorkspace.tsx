@@ -479,12 +479,12 @@ export const InteractiveLessonWorkspace: React.FC<InteractiveLessonWorkspaceProp
       {/* Compact Quiz Modal when opened */}
       {quizModalOpen && lesson.quiz.length > 0 && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-slate-950/75 flex items-center justify-center px-4 pt-[calc(1rem+var(--cb-safe-top))] pb-[calc(1rem+var(--cb-safe-bottom))]"
           onClick={(e) => {
             if (e.target === e.currentTarget) setQuizModalOpen(false);
           }}
         >
-          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#1B1A18] p-5 space-y-3 shadow-2xl">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-white/15 bg-white dark:bg-[#1B1A18] p-5 space-y-3 shadow-2xl max-h-[calc(100dvh-2rem-var(--cb-safe-top)-var(--cb-safe-bottom))] overflow-y-auto">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-extrabold uppercase tracking-wider text-[#5C8B2F] dark:text-[#81B64C]">
                 {t.learn.quizTitle}

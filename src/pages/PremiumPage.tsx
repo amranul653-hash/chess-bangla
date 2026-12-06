@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  ArrowRight,
   BarChart3,
   Bot,
   Check,
@@ -18,6 +19,7 @@ import {
   Smartphone,
   Sparkles,
   Star,
+  Tag,
   X,
   XCircle,
 } from 'lucide-react';
@@ -29,8 +31,11 @@ import { auth } from '../lib/firebase/client';
 import {
   BD_MERCHANT_WALLET,
   BD_METHOD_META,
+  COUPON_FRIENDCHESS,
+  evaluateCouponOffer,
   formatBdtDigits,
-  getPlanPriceBdt,
+  getEffectivePlanPricing,
+  normalizeCouponCode,
   validateBdPaymentSubmission,
   type BdPaymentMethod,
   type PaidPlanTier,
@@ -42,11 +47,15 @@ import {
 } from '../lib/billing/bdPaymentFirestore';
 
 export const PremiumPage: React.FC = () => {
-  const { language, t, user, effectivePlan } = useApp();
+  const { language, t, user, effectivePlan, subscription } = useApp();
   const navigate = useNavigate();
   const [interval, setInterval] = useState<'monthly' | 'yearly'>('yearly');
   const [stripeLoading, setStripeLoading] = useState(false);
   const [billingModal, setBillingModal] = useState<{ title: string; body: string } | null>(null);
+
+  // Coupon state
+  const [couponInput, setCouponInput] = useState('');
+  const [submittedCoupon, setSubmittedCoupon] = useState('');
 
   // Bangladeshi bKash & Nagad checkout modal state
   const [checkoutPlan, setCheckoutPlan] = useState<PaidPlanTier | null>(null);
@@ -72,6 +81,57 @@ export const PremiumPage: React.FC = () => {
     });
     return () => unsub();
   }, [user.isGuest, user.id]);
+
+  // Combine redeemed coupons stored on subscription doc + active/pending payment requests
+  const effectiveRedeemedCoupons = useMemo(() => {
+    const list = new Set<string>();
+    if (Array.isArray(subscription?.redeemedCoupons)) {
+      for (const c of subscription.redeemedCoupons) {
+        const norm = normalizeCouponCode(c);
+        if (norm) list.add(norm);
+      }
+    }
+    if (subscription?.couponUsed) {
+      const norm = normalizeCouponCode(subscription.couponUsed);
+      if (norm) list.add(norm);
+    }
+    for (const req of myRequests) {
+      if (req.status !== 'rejected' && req.couponUsed) {
+        const norm = normalizeCouponCode(req.couponUsed);
+        if (norm) list.add(norm);
+      }
+    }
+    return Array.from(list);
+  }, [subscription, myRequests]);
+
+  const couponEvaluation = useMemo(() => {
+    if (!submittedCoupon) return null;
+    return evaluateCouponOffer({
+      couponInput: submittedCoupon,
+      interval,
+      tier: checkoutPlan ?? 'pro',
+      redeemedCoupons: effectiveRedeemedCoupons,
+    });
+  }, [submittedCoupon, interval, checkoutPlan, effectiveRedeemedCoupons]);
+
+  const appliedValidCoupon = couponEvaluation?.valid ? couponEvaluation.code : '';
+  const alreadyUsedFriendChess = effectiveRedeemedCoupons.includes(COUPON_FRIENDCHESS);
+
+  const handleApplyCoupon = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const cleaned = normalizeCouponCode(couponInput);
+    if (!cleaned) {
+      setSubmittedCoupon('__EMPTY__');
+      return;
+    }
+    setCouponInput(cleaned);
+    setSubmittedCoupon(cleaned);
+  };
+
+  const handleClearCoupon = () => {
+    setCouponInput('');
+    setSubmittedCoupon('');
+  };
 
   const handleOpenBdCheckout = (tier: PaidPlanTier, preferredMethod: BdPaymentMethod = 'bkash') => {
     if (user.isGuest) {
@@ -116,6 +176,8 @@ export const PremiumPage: React.FC = () => {
       interval,
       senderNumber,
       trxId,
+      couponCode: appliedValidCoupon,
+      redeemedCoupons: effectiveRedeemedCoupons,
     });
 
     if (!validation.valid) {
@@ -131,6 +193,8 @@ export const PremiumPage: React.FC = () => {
         interval,
         senderNumber,
         trxId,
+        couponCode: appliedValidCoupon,
+        redeemedCoupons: effectiveRedeemedCoupons,
       });
       setSenderNumber('');
       setTrxId('');
@@ -248,12 +312,36 @@ export const PremiumPage: React.FC = () => {
     return icons[idx % icons.length];
   };
 
-  const selectedCheckoutAmount = checkoutPlan ? getPlanPriceBdt(checkoutPlan, interval) : 0;
+  const selectedCheckoutPricing = checkoutPlan
+    ? getEffectivePlanPricing({
+        tier: checkoutPlan,
+        interval,
+        couponCode: appliedValidCoupon,
+        redeemedCoupons: effectiveRedeemedCoupons,
+      })
+    : {
+        originalPriceBdt: 0,
+        finalPriceBdt: 0,
+        discountApplied: false,
+        couponUsed: '' as const,
+      };
+  const selectedCheckoutAmount = selectedCheckoutPricing.finalPriceBdt;
+
+  const couponFeedbackText =
+    submittedCoupon === '__EMPTY__'
+      ? language === 'bn'
+        ? 'অনুগ্রহ করে একটি কুপন কোড লিখুন।'
+        : 'Please enter a coupon code.'
+      : couponEvaluation && !couponEvaluation.valid
+      ? language === 'bn'
+        ? couponEvaluation.messageBn
+        : couponEvaluation.messageEn
+      : '';
 
   return (
     <div className="space-y-8">
-      {/* Centered Upgrade Header + Segmented Yearly / Monthly Toggle */}
-      <div className="text-center max-w-2xl mx-auto space-y-3">
+      {/* Centered Upgrade Header + Billing Cycle Toggle Switch + Coupon Box */}
+      <div className="text-center max-w-2xl mx-auto space-y-4">
         <div className="inline-flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-[#5C8B2F] dark:text-[#81B64C]">
           <Crown className="w-4 h-4" />
           <span>{t.brandName} Membership</span>
@@ -263,33 +351,141 @@ export const PremiumPage: React.FC = () => {
         </h2>
         <p className="text-sm text-slate-500 dark:text-[#A9A6A0]">{t.premium.subtitle}</p>
 
-        <div className="pt-2 flex justify-center">
-          <div className="inline-flex rounded-xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-white dark:bg-[#262421] p-1">
-            <button
-              type="button"
-              data-testid="billing-interval-yearly"
-              onClick={() => setInterval('yearly')}
-              className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
-                interval === 'yearly'
-                  ? 'bg-[#302E2B] text-white dark:bg-[#3D3A36] shadow-sm'
-                  : 'text-slate-600 dark:text-[#A9A6A0]'
-              }`}
-            >
-              {language === 'bn' ? 'বার্ষিক (সাশ্রয়ী)' : 'Yearly (Save)'}
-            </button>
+        {/* Clean Billing Cycle Toggle Switch: মাসিক (Monthly) vs বাৎসরিক (Yearly) */}
+        <div className="pt-1 flex justify-center">
+          <div
+            role="group"
+            aria-label={language === 'bn' ? 'বিলিং সাইকেল নির্বাচন করুন' : 'Select billing cycle'}
+            className="inline-flex items-center gap-1 rounded-2xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-white dark:bg-[#262421] p-1.5 shadow-sm"
+          >
             <button
               type="button"
               data-testid="billing-interval-monthly"
+              aria-pressed={interval === 'monthly'}
               onClick={() => setInterval('monthly')}
-              className={`px-4 py-2 rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+              className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
                 interval === 'monthly'
-                  ? 'bg-[#302E2B] text-white dark:bg-[#3D3A36] shadow-sm'
-                  : 'text-slate-600 dark:text-[#A9A6A0]'
+                  ? 'bg-[#81B64C] text-slate-950 shadow-sm'
+                  : 'text-slate-600 dark:text-[#A9A6A0] hover:text-slate-900 dark:hover:text-white'
               }`}
             >
-              {language === 'bn' ? 'মাসিক' : 'Monthly'}
+              {language === 'bn' ? 'মাসিক (Monthly)' : 'Monthly'}
+            </button>
+            <button
+              type="button"
+              data-testid="billing-interval-yearly"
+              aria-pressed={interval === 'yearly'}
+              onClick={() => setInterval('yearly')}
+              className={`min-h-[40px] px-4 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap inline-flex items-center gap-1.5 ${
+                interval === 'yearly'
+                  ? 'bg-[#302E2B] text-white dark:bg-[#3D3A36] shadow-sm'
+                  : 'text-slate-600 dark:text-[#A9A6A0] hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <span>{language === 'bn' ? 'বাৎসরিক (Yearly)' : 'Yearly'}</span>
             </button>
           </div>
+        </div>
+
+        {/* Coupon Code Card on Pricing Screen */}
+        <div
+          data-testid="coupon-section"
+          className="mx-auto max-w-xl rounded-2xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-white dark:bg-[#262421] p-4 text-left space-y-2.5 shadow-sm"
+        >
+          <form onSubmit={handleApplyCoupon} className="space-y-2">
+            <label
+              htmlFor="pricing-coupon-input"
+              className="flex items-center justify-between gap-2 text-xs font-extrabold text-slate-800 dark:text-[#EAE8E3]"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Tag className="w-3.5 h-3.5 text-[#81B64C]" />
+                <span>
+                  {language === 'bn'
+                    ? 'কুপন কোড ব্যবহার করুন (Apply Coupon)'
+                    : 'Apply Coupon Code'}
+                </span>
+              </span>
+              {alreadyUsedFriendChess && (
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-[#A9A6A0]">
+                  {language === 'bn' ? 'FRIENDCHESS পূর্বে ব্যবহৃত' : 'FRIENDCHESS used'}
+                </span>
+              )}
+            </label>
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                id="pricing-coupon-input"
+                type="text"
+                data-testid="coupon-code-input"
+                value={couponInput}
+                onChange={(e) => setCouponInput(e.target.value)}
+                placeholder={
+                  language === 'bn'
+                    ? 'কুপন কোড লিখুন (যেমন: FRIENDCHESS)'
+                    : 'Enter coupon code (e.g. FRIENDCHESS)'
+                }
+                className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-slate-50 dark:bg-[#1E1C1A] text-sm font-mono uppercase text-slate-900 dark:text-white placeholder:normal-case placeholder:font-sans focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#81B64C]"
+              />
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  data-testid="apply-coupon-btn"
+                  className="min-h-[44px] px-5 py-2 rounded-xl cb-btn-green text-xs font-extrabold whitespace-nowrap"
+                >
+                  {language === 'bn' ? 'প্রয়োগ করুন (Apply)' : 'Apply'}
+                </button>
+                {(submittedCoupon || couponInput) && (
+                  <button
+                    type="button"
+                    data-testid="clear-coupon-btn"
+                    onClick={handleClearCoupon}
+                    className="min-h-[44px] px-3 py-2 rounded-xl border border-[#E2DFD9] dark:border-[#3D3A36] text-xs font-bold text-slate-600 dark:text-[#C5C2BC] hover:bg-slate-100 dark:hover:bg-[#302E2B]"
+                  >
+                    {language === 'bn' ? 'মুছুন' : 'Clear'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+
+          {couponEvaluation?.valid && (
+            <div
+              data-testid="coupon-applied-banner"
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#81B64C]/15 border border-[#81B64C]/40 px-3.5 py-2.5 text-xs"
+            >
+              <div className="inline-flex items-center gap-2 font-extrabold text-[#4E7A25] dark:text-[#9FD366]">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span data-testid="special-offer-badge">
+                  {language === 'bn' ? couponEvaluation.badgeBn : couponEvaluation.badgeEn}
+                </span>
+              </div>
+              <span className="font-mono font-bold text-[#4E7A25] dark:text-[#9FD366]">
+                {couponEvaluation.code}
+              </span>
+            </div>
+          )}
+
+          {couponFeedbackText && (
+            <div
+              data-testid="coupon-error-message"
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-500/10 border border-amber-500/35 px-3.5 py-2.5 text-xs font-semibold text-amber-700 dark:text-amber-300"
+            >
+              <span>{couponFeedbackText}</span>
+              {couponEvaluation?.reason === 'yearly_not_allowed' && (
+                <button
+                  type="button"
+                  data-testid="switch-to-monthly-from-coupon-btn"
+                  onClick={() => setInterval('monthly')}
+                  className="inline-flex items-center gap-1 font-extrabold text-[#5C8B2F] dark:text-[#9FD366] underline underline-offset-2"
+                >
+                  <span>{language === 'bn' ? 'মাসিক প্ল্যানে যান' : 'Switch to Monthly'}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -300,7 +496,19 @@ export const PremiumPage: React.FC = () => {
           const isCurrent = effectivePlan === tier;
           const isPro = tier === 'pro';
           const isMaster = tier === 'master';
-          const priceLabel =
+          const features = language === 'bn' ? plan.featuresBn : plan.featuresEn;
+
+          const paidPricing =
+            tier === 'pro' || tier === 'master'
+              ? getEffectivePlanPricing({
+                  tier,
+                  interval,
+                  couponCode: appliedValidCoupon,
+                  redeemedCoupons: effectiveRedeemedCoupons,
+                })
+              : null;
+
+          const freePriceLabel =
             interval === 'yearly'
               ? language === 'bn'
                 ? plan.yearlyPriceLabelBn
@@ -308,11 +516,20 @@ export const PremiumPage: React.FC = () => {
               : language === 'bn'
               ? plan.monthlyPriceLabelBn
               : plan.monthlyPriceLabelEn;
-          const features = language === 'bn' ? plan.featuresBn : plan.featuresEn;
+
+          const periodSuffix =
+            interval === 'yearly'
+              ? language === 'bn'
+                ? '/ বছর'
+                : '/ year'
+              : language === 'bn'
+              ? '/ মাস'
+              : '/ month';
 
           return (
             <div
               key={tier}
+              data-testid={`plan-card-${tier}`}
               className={`relative rounded-2xl border p-6 flex flex-col transition-all ${
                 isPro
                   ? 'border-sky-400/80 bg-white dark:bg-[#302E2B] shadow-xl shadow-sky-950/20'
@@ -377,10 +594,63 @@ export const PremiumPage: React.FC = () => {
                 })}
               </ul>
 
-              <div className="mt-6 pt-5 border-t border-[#E2DFD9] dark:border-[#3D3A36] text-center space-y-4">
-                <div className="text-2xl font-extrabold tabular-nums text-slate-900 dark:text-white">
-                  {priceLabel}
-                </div>
+              <div className="mt-6 pt-5 border-t border-[#E2DFD9] dark:border-[#3D3A36] text-center space-y-3">
+                {paidPricing ? (
+                  paidPricing.discountApplied ? (
+                    <div className="space-y-1.5" data-testid={`plan-price-${tier}`}>
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#81B64C]/15 border border-[#81B64C]/40 text-[11px] font-extrabold text-[#4E7A25] dark:text-[#9FD366]">
+                        <Sparkles className="w-3 h-3 shrink-0" />
+                        <span>
+                          {language === 'bn'
+                            ? '১ মাসের বিশেষ অফার প্রযোজ্য হয়েছে'
+                            : '1-Month Special Offer Applied'}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-center gap-2 tabular-nums">
+                        <span
+                          data-testid={`plan-original-price-${tier}`}
+                          className="text-lg font-bold line-through text-slate-400 dark:text-[#8E8A84]"
+                        >
+                          {formatBdtDigits(paidPricing.originalPriceBdt, language)}
+                        </span>
+                        <span className="text-slate-400 font-bold" aria-hidden="true">
+                          →
+                        </span>
+                        <span
+                          data-testid={`plan-discounted-price-${tier}`}
+                          className="text-3xl font-extrabold text-[#5C8B2F] dark:text-[#9FD366]"
+                        >
+                          {formatBdtDigits(paidPricing.finalPriceBdt, language)}
+                        </span>
+                        <span className="text-xs font-bold text-slate-500 dark:text-[#A9A6A0]">
+                          {language === 'bn' ? '/ ১ম মাস' : '/ 1st month'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-[#A9A6A0]">
+                        {language === 'bn'
+                          ? `৩০ দিন পর নিয়মিত মূল্য ${formatBdtDigits(paidPricing.originalPriceBdt, language)}/মাসে রিনিউ অথবা ফ্রি প্ল্যান`
+                          : `Reverts to Free after 30 days unless renewed at ${formatBdtDigits(paidPricing.originalPriceBdt, language)}/mo`}
+                      </p>
+                    </div>
+                  ) : (
+                    <div
+                      data-testid={`plan-price-${tier}`}
+                      className="text-2xl font-extrabold tabular-nums text-slate-900 dark:text-white"
+                    >
+                      {formatBdtDigits(paidPricing.finalPriceBdt, language)}{' '}
+                      <span className="text-sm font-bold text-slate-500 dark:text-[#A9A6A0]">
+                        {periodSuffix}
+                      </span>
+                    </div>
+                  )
+                ) : (
+                  <div
+                    data-testid="plan-price-free"
+                    className="text-2xl font-extrabold tabular-nums text-slate-900 dark:text-white"
+                  >
+                    {freePriceLabel}
+                  </div>
+                )}
 
                 {tier === 'free' ? (
                   <button
@@ -517,8 +787,20 @@ export const PremiumPage: React.FC = () => {
                 >
                   <div className="space-y-0.5">
                     <div className="text-sm font-bold text-slate-900 dark:text-white">
-                      {item.planTier.toUpperCase()} ({item.interval === 'yearly' ? (language === 'bn' ? 'বার্ষিক' : 'Yearly') : (language === 'bn' ? 'মাসিক' : 'Monthly')}) ·{' '}
-                      <span className="tabular-nums">{formatBdtDigits(item.amountBdt, language)}</span>
+                      {item.planTier.toUpperCase()} (
+                      {item.interval === 'yearly'
+                        ? language === 'bn'
+                          ? 'বাৎসরিক'
+                          : 'Yearly'
+                        : language === 'bn'
+                        ? 'মাসিক'
+                        : 'Monthly'}
+                      ) · <span className="tabular-nums">{formatBdtDigits(item.amountBdt, language)}</span>
+                      {item.couponUsed ? (
+                        <span className="ml-2 inline-block px-2 py-0.5 rounded bg-[#81B64C]/15 text-[#5C8B2F] dark:text-[#9FD366] text-[11px] font-bold">
+                          {item.couponUsed}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="text-xs text-slate-500 dark:text-[#A9A6A0] font-mono tabular-nums">
                       {item.method === 'bkash' ? 'bKash' : 'Nagad'} · From {item.senderNumber} · TrxID: {item.trxId}
@@ -647,34 +929,97 @@ export const PremiumPage: React.FC = () => {
       >
         {checkoutPlan && (
           <div className="space-y-4">
-            {/* Selected plan & exact BDT total */}
-            <div className="p-3.5 rounded-xl bg-slate-100 dark:bg-[#262421] border border-[#E2DFD9] dark:border-[#3D3A36] flex items-center justify-between gap-3">
-              <div>
-                <div className="text-xs text-slate-500 dark:text-[#A9A6A0]">
-                  {language === 'bn' ? 'নির্বাচিত প্ল্যান' : 'Selected Plan'}
+            {/* Selected plan & exact BDT total (with crossed-out original price if coupon applied) */}
+            <div className="p-3.5 rounded-xl bg-slate-100 dark:bg-[#262421] border border-[#E2DFD9] dark:border-[#3D3A36] space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs text-slate-500 dark:text-[#A9A6A0]">
+                    {language === 'bn' ? 'নির্বাচিত প্ল্যান' : 'Selected Plan'}
+                  </div>
+                  <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                    {language === 'bn' ? PLANS[checkoutPlan].nameBn : PLANS[checkoutPlan].nameEn} ·{' '}
+                    {interval === 'yearly'
+                      ? language === 'bn'
+                        ? 'বাৎসরিক'
+                        : 'Yearly'
+                      : language === 'bn'
+                      ? 'মাসিক'
+                      : 'Monthly'}
+                  </div>
                 </div>
-                <div className="text-sm font-extrabold text-slate-900 dark:text-white">
-                  {language === 'bn' ? PLANS[checkoutPlan].nameBn : PLANS[checkoutPlan].nameEn} ·{' '}
-                  {interval === 'yearly'
-                    ? language === 'bn'
-                      ? 'বার্ষিক'
-                      : 'Yearly'
-                    : language === 'bn'
-                    ? 'মাসিক'
-                    : 'Monthly'}
+                <div className="text-right">
+                  <div className="text-xs text-slate-500 dark:text-[#A9A6A0]">
+                    {language === 'bn' ? 'মোট পরিমাণ' : 'Total Amount'}
+                  </div>
+                  <div
+                    data-testid="checkout-amount-bdt"
+                    className="flex items-baseline justify-end gap-1.5 tabular-nums"
+                  >
+                    {selectedCheckoutPricing.discountApplied && (
+                      <span className="text-xs font-bold line-through text-slate-400">
+                        {formatBdtDigits(selectedCheckoutPricing.originalPriceBdt, language)}
+                      </span>
+                    )}
+                    <span className="text-lg font-extrabold text-[#5C8B2F] dark:text-[#81B64C]">
+                      {formatBdtDigits(selectedCheckoutAmount, language)}
+                    </span>
+                  </div>
                 </div>
               </div>
-              <div className="text-right">
-                <div className="text-xs text-slate-500 dark:text-[#A9A6A0]">
-                  {language === 'bn' ? 'মোট পরিমাণ' : 'Total Amount'}
+
+              {selectedCheckoutPricing.discountApplied && (
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#E2DFD9] dark:border-[#3D3A36] text-[11px] font-extrabold text-[#4E7A25] dark:text-[#9FD366]">
+                  <span>
+                    {language === 'bn'
+                      ? '১ মাসের বিশেষ অফার প্রযোজ্য হয়েছে'
+                      : '1-Month Special Offer Applied'}
+                  </span>
+                  <span className="font-mono">{selectedCheckoutPricing.couponUsed}</span>
                 </div>
-                <div
-                  data-testid="checkout-amount-bdt"
-                  className="text-lg font-extrabold tabular-nums text-[#5C8B2F] dark:text-[#81B64C]"
+              )}
+            </div>
+
+            {/* Inline coupon control inside checkout modal */}
+            <div className="rounded-xl border border-[#E2DFD9] dark:border-[#3D3A36] bg-slate-50 dark:bg-[#22201D] p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-700 dark:text-[#EAE8E3]">
+                <span>
+                  {language === 'bn'
+                    ? 'কুপন কোড ব্যবহার করুন (Apply Coupon)'
+                    : 'Apply Coupon Code'}
+                </span>
+                {appliedValidCoupon && (
+                  <button
+                    type="button"
+                    onClick={handleClearCoupon}
+                    className="text-[11px] font-bold text-rose-500 hover:underline"
+                  >
+                    {language === 'bn' ? 'বাতিল' : 'Remove'}
+                  </button>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  data-testid="modal-coupon-code-input"
+                  value={couponInput}
+                  onChange={(e) => setCouponInput(e.target.value)}
+                  placeholder="FRIENDCHESS"
+                  className="flex-1 min-h-[40px] px-3 py-1.5 rounded-lg border border-[#E2DFD9] dark:border-[#3D3A36] bg-white dark:bg-[#1B1917] text-xs font-mono uppercase text-slate-900 dark:text-white"
+                />
+                <button
+                  type="button"
+                  data-testid="modal-apply-coupon-btn"
+                  onClick={() => handleApplyCoupon()}
+                  className="min-h-[40px] px-3.5 py-1.5 rounded-lg cb-btn-green text-xs font-extrabold whitespace-nowrap"
                 >
-                  {formatBdtDigits(selectedCheckoutAmount, language)}
-                </div>
+                  {language === 'bn' ? 'প্রয়োগ করুন' : 'Apply'}
+                </button>
               </div>
+              {couponFeedbackText && (
+                <p className="text-[11px] font-semibold text-amber-600 dark:text-amber-300">
+                  {couponFeedbackText}
+                </p>
+              )}
             </div>
 
             {/* Method Selector: bKash | Nagad */}

@@ -7,6 +7,11 @@ const config = {
       skipNativeAuth: true,
       providers: ['google.com'],
     },
+    SystemBars: {
+      insetsHandling: 'css',
+      initialViewportFitValueHint: 'cover',
+      style: 'DARK',
+    },
   },
 };
 

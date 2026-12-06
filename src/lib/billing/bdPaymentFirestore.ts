@@ -1,4 +1,5 @@
 import {
+  Timestamp,
   collection,
   doc,
   getDoc,
@@ -16,6 +17,7 @@ import {
   BD_MERCHANT_WALLET,
   buildPaymentRequestId,
   computeSubscriptionExpiryMs,
+  mergeRedeemedCoupons,
   validateBdPaymentSubmission,
   type BdPaymentMethod,
   type BillingInterval,
@@ -43,6 +45,8 @@ export async function submitBdPaymentRequest(input: {
   interval: BillingInterval;
   senderNumber: string;
   trxId: string;
+  couponCode?: string | null;
+  redeemedCoupons?: readonly string[] | null;
 }): Promise<PaymentRequestDoc> {
   const fbUser = auth.currentUser;
   if (!fbUser || !fbUser.emailVerified) {
@@ -50,7 +54,13 @@ export async function submitBdPaymentRequest(input: {
   }
 
   const check = validateBdPaymentSubmission(input);
-  if (!check.valid || !check.normalizedSenderNumber || !check.normalizedTrxId || !check.amountBdt) {
+  if (
+    !check.valid ||
+    !check.normalizedSenderNumber ||
+    !check.normalizedTrxId ||
+    !check.amountBdt ||
+    !check.originalAmountBdt
+  ) {
     throw new Error(check.errorEn || 'Invalid payment input');
   }
 
@@ -64,6 +74,8 @@ export async function submitBdPaymentRequest(input: {
     planTier: input.planTier,
     interval: input.interval,
     amountBdt: check.amountBdt,
+    originalAmountBdt: check.originalAmountBdt,
+    couponUsed: check.couponUsed ?? '',
     method: input.method,
     merchantNumber: BD_MERCHANT_WALLET.number,
     senderNumber: check.normalizedSenderNumber,
@@ -150,15 +162,25 @@ export async function approveBdPaymentRequest(
   const subPath = `subscriptions/${req.uid}`;
 
   let subExists = false;
+  let existingRedeemedCoupons: string[] = [];
   try {
     const snap = await getDoc(subRef);
     subExists = snap.exists();
+    if (subExists) {
+      const existingData = snap.data() as Partial<UserSubscriptionDoc>;
+      if (Array.isArray(existingData.redeemedCoupons)) {
+        existingRedeemedCoupons = existingData.redeemedCoupons;
+      }
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, subPath);
   }
 
   const cleanedNote = adminNote.trim().slice(0, 240);
   const expiresAtMs = computeSubscriptionExpiryMs(req.interval);
+  const expiresAtTs = Timestamp.fromMillis(expiresAtMs);
+  const appliedCoupon = req.couponUsed === 'FRIENDCHESS' ? 'FRIENDCHESS' : '';
+  const nextRedeemedCoupons = mergeRedeemedCoupons(existingRedeemedCoupons, appliedCoupon);
   const batch = writeBatch(db);
 
   batch.update(reqRef, {
@@ -172,24 +194,34 @@ export async function approveBdPaymentRequest(
     batch.set(subRef, {
       uid: req.uid,
       plan: req.planTier,
+      planType: req.planTier,
       interval: req.interval,
+      billingCycle: req.interval,
       status: 'active',
       method: req.method,
       lastTrxId: req.trxId,
       activatedBy: fbUser.uid,
+      couponUsed: appliedCoupon,
+      redeemedCoupons: nextRedeemedCoupons,
       expiresAtMs,
+      expiresAt: expiresAtTs,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
   } else {
     batch.update(subRef, {
       plan: req.planTier,
+      planType: req.planTier,
       interval: req.interval,
+      billingCycle: req.interval,
       status: 'active',
       method: req.method,
       lastTrxId: req.trxId,
       activatedBy: fbUser.uid,
+      couponUsed: appliedCoupon,
+      redeemedCoupons: nextRedeemedCoupons,
       expiresAtMs,
+      expiresAt: expiresAtTs,
       updatedAt: serverTimestamp(),
     });
   }

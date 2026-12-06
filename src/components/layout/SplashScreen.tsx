@@ -28,7 +28,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onComplete }) => {
   return (
     <div
       data-testid="brand-splash"
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#070C17] text-slate-100 px-6 overflow-hidden"
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[#070C17] text-slate-100 px-6 pt-[var(--cb-safe-top)] pb-[var(--cb-safe-bottom)] overflow-hidden"
     >
       {/* Subtle arena ambient glow */}
       <div
