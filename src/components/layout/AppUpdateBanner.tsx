@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { Download, RefreshCw, X } from 'lucide-react';
 import { useApp } from '../../lib/i18n/useTranslation';
+import { isCrazyGamesMode } from '../../lib/platform/crazygames';
 import {
   dismissUpdateVersion,
   fetchLatestAppUpdate,
@@ -23,7 +24,7 @@ export const AppUpdateBanner: React.FC = () => {
       Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
     const snap = getAppVersionSnapshot();
 
-    if (!isAndroidNative || !snap.githubRepo) {
+    if (isCrazyGamesMode() || !isAndroidNative || !snap.githubRepo) {
       return;
     }
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {

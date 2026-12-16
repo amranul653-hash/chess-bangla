@@ -3,13 +3,14 @@ import { Download, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../../hooks/usePWAInstall';
 import { useApp } from '../../lib/i18n/useTranslation';
 import { Modal } from '../ui/Modal';
+import { isCrazyGamesMode } from '../../lib/platform/crazygames';
 
 export const PWAInstallButton: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const { language } = useApp();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
-  if (isInstalled) return null;
+  if (isCrazyGamesMode() || isInstalled) return null;
 
   if (isInstallable) {
     return (

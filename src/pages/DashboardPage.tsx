@@ -20,10 +20,12 @@ import {
   detectNativeCapacitorPlatform,
   resolveMobileBottomLayout,
 } from '../lib/layout/mobileLayoutHelpers';
+import { isCrazyGamesMode } from '../lib/platform/crazygames';
 
 export const DashboardPage: React.FC = () => {
   const { t, language, progress, user } = useApp();
   const apk = usePublicApkRelease();
+  const crazyGames = isCrazyGamesMode();
   const mobileLayout = resolveMobileBottomLayout({
     isNativePlatform: detectNativeCapacitorPlatform(),
     hasFloatingPlayCta: true,
@@ -212,39 +214,41 @@ export const DashboardPage: React.FC = () => {
         </div>
       </section>
 
-      {/* Bottom Row: Android APK Download + Premium Upsell */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {!apk.isNativeAndroid && (
-          <PublicApkDownloadSection variant="dashboard" className="lg:col-span-7" />
-        )}
+      {/* Bottom Row: Android APK Download + Premium Upsell (hidden in CrazyGames mode) */}
+      {!crazyGames && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+          {!apk.isNativeAndroid && (
+            <PublicApkDownloadSection variant="dashboard" className="lg:col-span-7" />
+          )}
 
-        <section
-          data-testid="home-premium-section"
-          className={`${
-            apk.isNativeAndroid ? 'lg:col-span-12' : 'lg:col-span-5'
-          } rounded-2xl border border-amber-500/30 bg-white dark:bg-[#10192B] p-6 flex flex-col justify-between gap-4`}
-        >
-          <div className="space-y-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center">
-              <Trophy className="w-5 h-5" />
-            </div>
-            <h2 className="text-base font-bold leading-snug">{t.dashboard.upsellTitle}</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              {language === 'bn'
-                ? 'প্রো ও মাস্টার প্ল্যানে থাকছে পূর্ণাঙ্গ পাঠ্যক্রম, সীমাহীন পাজল ও ক্লাউড গেম হিস্ট্রি।'
-                : 'Pro and Master plans unlock all lessons, unlimited puzzles, and cloud history.'}
-            </p>
-          </div>
-          <Link
-            to="/premium"
-            data-testid="home-view-plans-btn"
-            className="inline-flex items-center justify-center gap-2 w-full py-2.5 min-h-[44px] rounded-xl border border-amber-500/50 text-amber-500 dark:text-amber-400 hover:bg-amber-500/10 font-bold text-sm transition-colors whitespace-nowrap"
+          <section
+            data-testid="home-premium-section"
+            className={`${
+              apk.isNativeAndroid ? 'lg:col-span-12' : 'lg:col-span-5'
+            } rounded-2xl border border-amber-500/30 bg-white dark:bg-[#10192B] p-6 flex flex-col justify-between gap-4`}
           >
-            <Crown className="w-4 h-4 shrink-0" />
-            <span>{t.dashboard.upsellBtn}</span>
-          </Link>
-        </section>
-      </div>
+            <div className="space-y-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/20 text-amber-400 flex items-center justify-center">
+                <Trophy className="w-5 h-5" />
+              </div>
+              <h2 className="text-base font-bold leading-snug">{t.dashboard.upsellTitle}</h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                {language === 'bn'
+                  ? 'প্রো ও মাস্টার প্ল্যানে থাকছে পূর্ণাঙ্গ পাঠ্যক্রম, সীমাহীন পাজল ও ক্লাউড গেম হিস্ট্রি।'
+                  : 'Pro and Master plans unlock all lessons, unlimited puzzles, and cloud history.'}
+              </p>
+            </div>
+            <Link
+              to="/premium"
+              data-testid="home-view-plans-btn"
+              className="inline-flex items-center justify-center gap-2 w-full py-2.5 min-h-[44px] rounded-xl border border-amber-500/50 text-amber-500 dark:text-amber-400 hover:bg-amber-500/10 font-bold text-sm transition-colors whitespace-nowrap"
+            >
+              <Crown className="w-4 h-4 shrink-0" />
+              <span>{t.dashboard.upsellBtn}</span>
+            </Link>
+          </section>
+        </div>
+      )}
 
       {/* Fixed Mobile Primary Play CTA right above bottom navigation bar */}
       <div className={mobileLayout.playCtaContainerClass}>

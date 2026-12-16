@@ -22,6 +22,8 @@ import {
 } from '../auth/userProfileHelpers';
 import { isSubscriptionCurrentlyActive, type UserSubscriptionDoc } from '../billing/bdPaymentHelpers';
 import { subscribeUserSubscription } from '../billing/bdPaymentFirestore';
+import { crazyGamesLifecycle, isCrazyGamesMode } from '../platform/crazygames';
+import { setChessSoundExternalMute } from '../audio/chessSounds';
 
 export interface LiveBoardCoachContext {
   fen: string;
@@ -98,6 +100,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : optimistic
     );
 
+    if (isCrazyGamesMode()) {
+      return;
+    }
+
     try {
       const idToken = await fbUser.getIdToken();
       const res = await fetch('/api/auth/firebase', {
@@ -125,6 +131,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const fbUser = auth.currentUser;
     if (fbUser) {
       await exchangeFirebaseTokenWithServer(fbUser);
+      return;
+    }
+
+    if (isCrazyGamesMode()) {
+      setUser(GUEST_USER);
       return;
     }
 
@@ -191,7 +202,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAuthError(null);
     try {
       await signOutFromFirebase().catch(() => {});
-      await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+      if (!isCrazyGamesMode()) {
+        await fetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+      }
       setUser(GUEST_USER);
     } finally {
       setAuthBusy(false);
@@ -220,6 +233,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     localProgressRepository.saveProgress(progress);
   }, [progress]);
+
+  useEffect(() => {
+    if (!isCrazyGamesMode()) return;
+    crazyGamesLifecycle.markLoadingStopped();
+    const sdkGame = window.CrazyGames?.SDK?.game;
+    if (sdkGame?.settings?.muteAudio !== undefined) {
+      setChessSoundExternalMute(Boolean(sdkGame.settings.muteAudio));
+    }
+    const listener = (nextSettings: { muteAudio?: boolean }) => {
+      if (typeof nextSettings?.muteAudio === 'boolean') {
+        setChessSoundExternalMute(nextSettings.muteAudio);
+      }
+    };
+    try {
+      sdkGame?.addSettingsChangeListener?.(listener);
+    } catch {
+      // ignore outside CrazyGames iframe
+    }
+    return () => {
+      try {
+        sdkGame?.removeSettingsChangeListener?.(listener);
+      } catch {
+        // ignore
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!isCrazyGamesMode()) return;
+    crazyGamesLifecycle.setGameplayActive(immersivePlayActive);
+  }, [immersivePlayActive]);
 
   const updateSettings = (patch: Partial<AppSettings>) => {
     setSettings((prev) => ({
@@ -262,10 +306,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       : user;
 
-  const effectivePlan: PlanTier =
-    resolvedUser.isGuest && settings.devPreviewPlan
-      ? settings.devPreviewPlan
-      : resolvedUser.plan;
+  const effectivePlan: PlanTier = isCrazyGamesMode()
+    ? 'master'
+    : resolvedUser.isGuest && settings.devPreviewPlan
+    ? settings.devPreviewPlan
+    : resolvedUser.plan;
 
   return (
     <AppContext.Provider

@@ -8,7 +8,7 @@ interface BrandMarkProps {
 export const BrandMark: React.FC<BrandMarkProps> = ({ size = 36, className = '' }) => {
   return (
     <img
-      src="/app-icon.png"
+      src={`${import.meta.env.BASE_URL}app-icon.png`}
       alt=""
       aria-hidden="true"
       width={size}

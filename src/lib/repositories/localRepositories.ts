@@ -24,9 +24,11 @@ import type {
 } from './interfaces';
 import { LESSONS_DATA } from '../../data/lessons';
 import { PUZZLES_DATA } from '../../data/puzzles';
+import { isCrazyGamesMode, resolveDefaultLanguageForPlatform } from '../platform/crazygames';
 
 const KEYS = {
   SETTINGS: 'cb_settings_v1',
+  CG_SETTINGS: 'cb_cg_settings_v1',
   PROGRESS: 'cb_progress_v2',
   GAMES: 'cb_games_v1',
   ACTIVE_LOCAL_GAME: 'cb_active_local_game_v1',
@@ -106,12 +108,26 @@ const progressSchema: z.ZodType<PlayerProgressState> = z.object({
 
 const gamesListSchema = z.array(z.any()) as z.ZodType<GameSummary[]>;
 
+export function getPlatformDefaultSettings(): AppSettings {
+  const cg = isCrazyGamesMode();
+  return {
+    ...DEFAULT_SETTINGS,
+    language: resolveDefaultLanguageForPlatform(cg),
+  };
+}
+
 export const localUserRepository: UserRepository = {
   getSettings(): AppSettings {
-    return readStorageJson(KEYS.SETTINGS, settingsSchema, DEFAULT_SETTINGS);
+    const cg = isCrazyGamesMode();
+    return readStorageJson(
+      cg ? KEYS.CG_SETTINGS : KEYS.SETTINGS,
+      settingsSchema,
+      getPlatformDefaultSettings()
+    );
   },
   saveSettings(settings: AppSettings): void {
-    writeStorageJson(KEYS.SETTINGS, settings);
+    const cg = isCrazyGamesMode();
+    writeStorageJson(cg ? KEYS.CG_SETTINGS : KEYS.SETTINGS, settings);
   },
   async getProfile() {
     return null;

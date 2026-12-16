@@ -1,6 +1,7 @@
 import React, { Component, useState } from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AppProvider } from './lib/i18n/useTranslation';
+import { isCrazyGamesMode } from './lib/platform/crazygames';
 import { SplashScreen } from './components/layout/SplashScreen';
 import { AppShell } from './components/layout/AppShell';
 import { DashboardPage } from './pages/DashboardPage';
@@ -86,10 +87,16 @@ function AppContent() {
           <Route path="/puzzles" element={<PuzzlesPage />} />
           <Route path="/watch" element={<WatchPage />} />
           <Route path="/progress" element={<ProgressPage />} />
-          <Route path="/premium" element={<PremiumPage />} />
+          <Route
+            path="/premium"
+            element={isCrazyGamesMode() ? <Navigate to="/" replace /> : <PremiumPage />}
+          />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/about" element={<AboutPage />} />
-          <Route path="/download" element={<DownloadApkPage />} />
+          <Route
+            path="/download"
+            element={isCrazyGamesMode() ? <Navigate to="/" replace /> : <DownloadApkPage />}
+          />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/signup" element={<SignupPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -109,13 +116,14 @@ function AppContent() {
 }
 
 export default function App() {
+  const Router = isCrazyGamesMode() ? HashRouter : BrowserRouter;
   return (
     <AppErrorBoundary>
-      <BrowserRouter>
+      <Router>
         <AppProvider>
           <AppContent />
         </AppProvider>
-      </BrowserRouter>
+      </Router>
     </AppErrorBoundary>
   );
 }

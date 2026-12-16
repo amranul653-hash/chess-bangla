@@ -173,6 +173,12 @@ function getMasterOutputNode(ctx: AudioContext): AudioNode {
   return ctx.destination;
 }
 
+let externalSoundMuted = false;
+
+export function setChessSoundExternalMute(muted: boolean): void {
+  externalSoundMuted = muted;
+}
+
 export function unlockChessAudio(): void {
   getAudioContext();
 }
@@ -258,7 +264,7 @@ export function playChessSound(
   enabled = true,
   options: PlaySoundOptions = {}
 ): boolean {
-  if (!enabled) return false;
+  if (!enabled || externalSoundMuted) return false;
   if (!options.bypassCooldown) {
     const nowMs = Date.now();
     if (nowMs - lastSoundPlayedAt < 35) return false;

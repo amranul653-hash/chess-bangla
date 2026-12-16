@@ -1,6 +1,8 @@
 node_modules/
 build/
 dist/
+dist-crazygames/
+crazygames-build.zip
 coverage/
 .DS_Store
 *.log

@@ -20,6 +20,7 @@ import {
 import { PUZZLES_DATA } from '../data/puzzles';
 import { XP_REWARDS } from '../config/xp';
 import { getEntitlementSnapshot } from '../lib/chess/entitlements';
+import { crazyGamesLifecycle, isCrazyGamesMode } from '../lib/platform/crazygames';
 import {
   buildPuzzleMilestonePath,
   createPuzzleTimeline,
@@ -263,6 +264,9 @@ export const PuzzlesPage: React.FC = () => {
     if (outcome.completed) {
       setStatus('solved');
       setLockedNotice(null);
+      if (isCrazyGamesMode()) {
+        crazyGamesLifecycle.triggerHappytime();
+      }
       setProgress((prev) => {
         const solvedAlready = prev.solvedPuzzleIds.includes(activePuzzle.id);
         const xpGain = isDailyMode

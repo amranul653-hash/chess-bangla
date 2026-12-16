@@ -58,6 +58,7 @@ import {
   getEntitlementSnapshot,
 } from '../lib/chess/entitlements';
 import { getLocalDateKey } from '../lib/chess/puzzles';
+import { crazyGamesLifecycle, isCrazyGamesMode } from '../lib/platform/crazygames';
 import {
   buildPgnFromMoves,
   getBoardStatus,
@@ -1475,6 +1476,9 @@ export const PlayPage: React.FC = () => {
       if (playChessSound(endEvent, settings.soundEnabled)) {
         setLastSoundEvent(endEvent);
       }
+      if (isCrazyGamesMode() && soundOutcome === 'win') {
+        crazyGamesLifecycle.triggerHappytime();
+      }
     }
 
     prevSoundTrackerRef.current = {
@@ -1677,6 +1681,11 @@ export const PlayPage: React.FC = () => {
     setImmersivePlayActive(showBoardWorkspace);
     return () => setImmersivePlayActive(false);
   }, [showBoardWorkspace, setImmersivePlayActive]);
+
+  useEffect(() => {
+    if (!isCrazyGamesMode()) return;
+    crazyGamesLifecycle.setGameplayActive(showBoardWorkspace && !isCurrentGameOver);
+  }, [showBoardWorkspace, isCurrentGameOver]);
 
   useEffect(() => {
     if (!showBoardWorkspace) {
@@ -1920,9 +1929,11 @@ export const PlayPage: React.FC = () => {
       {quotaBanner && (
         <div className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-between gap-3 text-xs text-amber-300">
           <span>{quotaBanner}</span>
-          <Link to="/premium" className="font-bold underline shrink-0">
-            {t.dashboard.upsellBtn}
-          </Link>
+          {!isCrazyGamesMode() && (
+            <Link to="/premium" className="font-bold underline shrink-0">
+              {t.dashboard.upsellBtn}
+            </Link>
+          )}
         </div>
       )}
 

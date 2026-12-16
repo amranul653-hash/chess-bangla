@@ -4,6 +4,7 @@ import { BookOpen, Cpu, Gamepad2, Puzzle, WifiOff } from 'lucide-react';
 import { BrandMark } from '../components/ui/BrandMark';
 import { PublicApkDownloadSection } from '../components/ui/PublicApkDownloadSection';
 import { useApp } from '../lib/i18n/useTranslation';
+import { isCrazyGamesMode } from '../lib/platform/crazygames';
 
 export const AboutPage: React.FC = () => {
   const { language, t } = useApp();
@@ -118,7 +119,7 @@ export const AboutPage: React.FC = () => {
       </section>
 
       {/* Direct Android APK Download Section */}
-      <PublicApkDownloadSection variant="about" />
+      {!isCrazyGamesMode() && <PublicApkDownloadSection variant="about" />}
     </div>
   );
 };
